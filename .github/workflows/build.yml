@@ -82,6 +82,7 @@ jobs:
           test -s "$app/Contents/Resources/assets/fonts/JetBrainsMono-Regular.ttf"
           if [[ "${{ matrix.system }}" == macos-x64 ]]; then
             test -x dist/QubitCanvas/bin/qubit_canvas
+            codesign --verify --strict dist/QubitCanvas/bin/qubit_canvas
             test -s dist/QubitCanvas/bin/assets/fonts/JetBrainsMono-Regular.ttf
           fi
 

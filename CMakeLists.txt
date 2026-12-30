@@ -218,6 +218,17 @@ add_custom_command(
 )
 
 if (APPLE)
+    if (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
+        # Standalone signatures must not depend on the bundle's Info.plist.
+        set(intel_cli "${CMAKE_CURRENT_BINARY_DIR}/standalone/$<CONFIG>/qubit_canvas")
+        add_custom_command(
+                TARGET qubit_canvas POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/standalone/$<CONFIG>"
+                COMMAND ${CMAKE_COMMAND} -E copy "$<TARGET_FILE:qubit_canvas>" "${intel_cli}"
+                COMMAND codesign --force --sign - "${intel_cli}"
+                VERBATIM
+        )
+    endif ()
     # Seal the bundle after copying resources, including on Apple Silicon.
     add_custom_command(
             TARGET qubit_canvas POST_BUILD
@@ -271,7 +282,7 @@ if (NOT APPLE)
     install(DIRECTORY assets DESTINATION .)
 elseif (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
     # Also allow Intel users to launch directly from a terminal.
-    install(PROGRAMS "$<TARGET_FILE:qubit_canvas>" DESTINATION bin)
+    install(PROGRAMS "${intel_cli}" DESTINATION bin)
     install(DIRECTORY assets DESTINATION bin)
 endif ()
 
