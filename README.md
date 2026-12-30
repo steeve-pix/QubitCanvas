@@ -6,7 +6,9 @@ Build a quantum circuit, step through its gates, and see how each operation
 changes the state. QubitCanvas runs locally with a C++20 state-vector simulator,
 an editable circuit timeline, and synchronized 2D and 3D density views.
 
-![QubitCanvas showing a four-qubit Fourier circuit, its density matrix, and the 3D layer history](screenshots/qubitcanvas-0.2.0.png)
+![QubitCanvas showing the five-qubit seeded random circuit at step 60, with its density matrix and 3D layer history](screenshots/qubitcanvas-0.2.0.png)
+
+The five-qubit seeded random circuit after all 60 gates, with its density matrix and 3D layer history.
 
 ## Download and run
 
