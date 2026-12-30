@@ -193,7 +193,7 @@ namespace quantum_sim::gui {
         }
 
         if (launchOptions_.startInFloorField) {
-            canvasMode_ = CanvasMode::FloorField;
+            canvasMode_ = density_volume::VisualizationMode::FloorField;
         }
 
         isolateDensityLayer_ =
@@ -295,6 +295,8 @@ namespace quantum_sim::gui {
 
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
+        // The application bundle and other install directories can be read-only.
+        ImGui::GetIO().IniFilename = nullptr;
 
         ImGuiIO &io = ImGui::GetIO();
 
@@ -376,43 +378,7 @@ namespace quantum_sim::gui {
             nextAutosaveAt_ = ImGui::GetTime() + 8.0;
         }
 
-        bool captureFailed = false;
-
-        while (glfwWindowShouldClose(window) == GLFW_FALSE) {
-            // Read operating-system events:
-            // keyboard, mouse, resizing and closing.
-            glfwPollEvents();
-
-            // Begin a new Dear ImGui frame.
-            ImGui_ImplOpenGL3_NewFrame();
-            ImGui_ImplGlfw_NewFrame();
-            ImGui::NewFrame();
-
-            // Keep the regular JetBrains Mono face active for the complete UI pass.
-            pushApplicationFont();
-
-            handleGlobalShortcuts();
-            applyQueuedProjectOpen();
-            applyQueuedQasmOpen();
-            applyQueuedPreset();
-            applyQueuedCircuitEdits();
-            adoptCompletedSimulationHistory();
-            autosaveProjectIfDue();
-
-            debug::DebuggerSnapshot snapshot =
-                    session_.snapshot();
-
-            // Playback can mutate the session, so refresh the snapshot afterward.
-            applyPlayback(session_, snapshot);
-            snapshot = session_.snapshot();
-            synchronizeDensityLayer(snapshot);
-
-            drawBackdrop();
-            drawTopBar(session_, snapshot);
-            drawRecoveryPrompt();
-            snapshot = session_.snapshot();
-            synchronizeDensityLayer(snapshot);
-
+        const auto drawWorkspace = [this, &io](debug::DebuggerSnapshot &snapshot) {
             const ImGuiViewport *viewport =
                     ImGui::GetMainViewport();
 
@@ -424,37 +390,28 @@ namespace quantum_sim::gui {
 
             constexpr float topBarHeight = 58.0F;
             constexpr float bottomBarHeight = 28.0F;
-            constexpr float gap = 10.0F;
-            constexpr float leftPanelWidth = 354.0F;
-            constexpr float rightPanelWidth = 390.0F;
+            constexpr float gap = 8.0F;
+            const float usableHeight = std::max(
+                260.0F, workSize.y - topBarHeight - bottomBarHeight - gap * 2.0F
+            );
 
-            const float activeRightPanelWidth =
-                    circuitFocusMode_
-                        ? 0.0F
-                        : rightPanelWidth;
+            if (densityFocusMode_) {
+                drawDensityVolumeViewport(
+                    {workPosition.x + gap, workPosition.y + topBarHeight + gap},
+                    {workSize.x - gap * 2.0F, usableHeight}
+                );
+                return;
+            }
 
-            const float usableHeight =
-                    std::max(
-                        260.0F,
-                        workSize.y - topBarHeight - bottomBarHeight - gap * 3.0F
-                    );
+            const float leftPanelWidth = std::clamp(workSize.x * 0.205F, 256.0F, 354.0F);
+            const float rightPanelWidth = std::clamp(workSize.x * 0.22F, 264.0F, 390.0F);
+            const float activeRightPanelWidth = circuitFocusMode_ ? 0.0F : rightPanelWidth;
+            const float splitHeight = usableHeight - gap;
+            const float desiredEditorHeight = 220.0F + 46.0F * static_cast<float>(circuit_.qubitCount());
+            const float circuitPanelHeight = circuitFocusMode_ ? usableHeight :
+                std::clamp(desiredEditorHeight, splitHeight * 0.40F, splitHeight * 0.57F);
+            const float densityVolumePanelHeight = splitHeight - circuitPanelHeight;
 
-            const float splitPanelHeight =
-                    (
-                        usableHeight -
-                        gap
-                    ) *
-                    0.5F;
-
-            const float circuitPanelHeight =
-                    circuitFocusMode_
-                        ? usableHeight
-                        : splitPanelHeight;
-
-            const float densityVolumePanelHeight =
-                    splitPanelHeight;
-
-            // Center circuit canvas gets all remaining width after fixed side panels.
             const float circuitPanelWidth =
                     std::max(
                         360.0F,
@@ -488,7 +445,7 @@ namespace quantum_sim::gui {
             ImGui::Begin(
                 "Circuit",
                 nullptr,
-                ImGuiWindowFlags_NoScrollbar |
+                ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
                 ImGuiWindowFlags_NoScrollWithMouse
             );
             if (pendingGate_.has_value()) {
@@ -604,11 +561,14 @@ namespace quantum_sim::gui {
                 }
             }
 
+            const bool compactToolbar = circuitPanelWidth < 875.0F;
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, compactToolbar ? ImVec2{5, 4} : ImVec2{8, 5});
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, compactToolbar ? ImVec2{5, 6} : ImVec2{7, 6});
             if (
                 ImGui::Button(
                     circuitFocusMode_
                         ? "Show visualizers"
-                        : "Focus editor"
+                        : compactToolbar ? "Focus" : "Focus editor"
                 )
             ) {
                 circuitFocusMode_ =
@@ -625,7 +585,7 @@ namespace quantum_sim::gui {
 
             ImGui::SameLine();
             ImGui::Checkbox(
-                "Follow edits",
+                compactToolbar ? "Follow" : "Follow edits",
                 &followManualEdits_
             );
 
@@ -672,18 +632,17 @@ namespace quantum_sim::gui {
                 );
             }
 
-            ImGui::SameLine();
-            ImGui::TextDisabled(
-                circuitRenderer_.isFittingToView()
-                    ? "AUTO"
-                    : "%d%%",
-                static_cast<int>(
-                    std::lround(
-                        circuitRenderer_.viewZoom() *
-                        100.0F
-                    )
-                )
-            );
+            if (!compactToolbar) {
+                ImGui::SameLine();
+                ImGui::TextDisabled(
+                    circuitRenderer_.isFittingToView() ? "Auto" : "%d%%",
+                    static_cast<int>(std::lround(circuitRenderer_.viewZoom() * 100.0F))
+                );
+            }
+
+            if (circuitPanelWidth >= 610.0F) {
+                ImGui::SameLine(0.0F, 18.0F);
+            }
 
             const bool canUndo =
                     !undoHistory_.empty();
@@ -718,7 +677,7 @@ namespace quantum_sim::gui {
 
             const bool undoButtonPressed =
                     ImGui::Button(
-                        "Undo edit  [Ctrl+Z]"
+                        "Undo"
                     );
 
             if (ImGui::IsItemHovered()) {
@@ -745,7 +704,7 @@ namespace quantum_sim::gui {
             }
 
             const bool redoButtonPressed =
-                    ImGui::Button("Redo [Ctrl+Y]");
+                    ImGui::Button("Redo");
 
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip(
@@ -768,17 +727,7 @@ namespace quantum_sim::gui {
                 ImGui::BeginDisabled();
             }
 
-            const std::string deleteLabel =
-                    toolbarSelectedInstructionIndices.size() > 1U
-                        ? "Delete selected (" +
-                          std::to_string(
-                              toolbarSelectedInstructionIndices.size()
-                          ) +
-                          ")  [Delete]"
-                        : "Delete selected gate  [Delete]";
-
-            const bool deleteButtonPressed =
-                    ImGui::Button(deleteLabel.c_str());
+            const bool deleteButtonPressed = ImGui::Button("Delete");
 
             if (
                 ImGui::IsItemHovered(
@@ -822,7 +771,7 @@ namespace quantum_sim::gui {
                 ImGui::BeginDisabled();
             }
 
-            if (ImGui::Button("Clear circuit")) {
+            if (ImGui::Button(compactToolbar ? "Clear" : "Clear circuit")) {
                 queuedClearCircuit_ = true;
             }
 
@@ -917,6 +866,8 @@ namespace quantum_sim::gui {
                         };
             }
 
+            ImGui::PopStyleVar(2);
+
             const bool clipboardShortcutAllowed =
                     !io.WantTextInput &&
                     io.KeyCtrl &&
@@ -934,167 +885,169 @@ namespace quantum_sim::gui {
                     clipboardShortcutAllowed &&
                     ImGui::IsKeyPressed(ImGuiKey_D);
 
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextDisabled(
-                "Selection %zu",
-                toolbarSelectedInstructionIndices.size()
-            );
-
-            ImGui::SameLine();
-
-            const bool canCopy =
-                    !toolbarSelectedInstructionIndices.empty() &&
-                    !pendingGate_.has_value();
-
-            if (!canCopy) {
-                ImGui::BeginDisabled();
-            }
-
-            const bool copyButtonPressed =
-                    ImGui::SmallButton("Copy");
-
-            if (ImGui::IsItemHovered(
-                ImGuiHoveredFlags_AllowWhenDisabled
-            )) {
-                ImGui::SetTooltip(
-                    canCopy
-                        ? "Copy selected gates [Ctrl+C]"
-                        : "Select one or more gates to copy."
-                );
-            }
-
-            if (!canCopy) {
-                ImGui::EndDisabled();
-            }
-
-            ImGui::SameLine();
-
-            const bool canPaste =
-                    !instructionClipboard_.empty() &&
-                    !pendingGate_.has_value();
-
-            if (!canPaste) {
-                ImGui::BeginDisabled();
-            }
-
-            const bool pasteButtonPressed =
-                    ImGui::SmallButton("Paste");
-
-            if (ImGui::IsItemHovered(
-                ImGuiHoveredFlags_AllowWhenDisabled
-            )) {
-                ImGui::SetTooltip(
-                    canPaste
-                        ? "Paste after the current selection [Ctrl+V]"
-                        : "Copy gates before pasting."
-                );
-            }
-
-            if (!canPaste) {
-                ImGui::EndDisabled();
-            }
-
-            ImGui::SameLine();
-
-            if (!canCopy) {
-                ImGui::BeginDisabled();
-            }
-
-            const bool duplicateButtonPressed =
-                    ImGui::SmallButton("Duplicate");
-
-            if (ImGui::IsItemHovered(
-                ImGuiHoveredFlags_AllowWhenDisabled
-            )) {
-                ImGui::SetTooltip(
-                    canCopy
-                        ? "Duplicate selected gates [Ctrl+D]"
-                        : "Select one or more gates to duplicate."
-                );
-            }
-
-            if (!canCopy) {
-                ImGui::EndDisabled();
-            }
-
-            const auto copySelectionToClipboard =
-                    [&]() {
-                const std::vector<circuit::CircuitInstructionSnapshot> allInstructions =
-                        circuit_.instructionSnapshots();
-
-                instructionClipboard_.clear();
-                instructionClipboard_.reserve(
+            if (!toolbarSelectedInstructionIndices.empty() || !instructionClipboard_.empty()) {
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextDisabled(
+                    "%zu selected",
                     toolbarSelectedInstructionIndices.size()
                 );
 
-                for (
-                    const std::size_t instructionIndex :
-                        toolbarSelectedInstructionIndices
-                ) {
-                    if (instructionIndex < allInstructions.size()) {
-                        instructionClipboard_.push_back(
-                            allInstructions[instructionIndex]
-                        );
-                    }
+                ImGui::SameLine();
+
+                const bool canCopy =
+                        !toolbarSelectedInstructionIndices.empty() &&
+                        !pendingGate_.has_value();
+
+                if (!canCopy) {
+                    ImGui::BeginDisabled();
                 }
-            };
 
-            if (
-                canCopy &&
-                (
-                    copyButtonPressed ||
-                    copyShortcutPressed
-                )
-            ) {
-                copySelectionToClipboard();
-            }
+                const bool copyButtonPressed =
+                        ImGui::SmallButton("Copy");
 
-            if (
-                canCopy &&
-                (
-                    duplicateButtonPressed ||
-                    duplicateShortcutPressed
-                )
-            ) {
-                copySelectionToClipboard();
-                queuedClipboardInsertionIndex_ =
-                        toolbarSelectedInstructionIndices.back() + 1U;
-            } else if (
-                canPaste &&
-                (
-                    pasteButtonPressed ||
-                    pasteShortcutPressed
-                )
-            ) {
-                queuedClipboardInsertionIndex_ =
-                        toolbarSelectedInstructionIndices.empty()
-                            ? circuit_.instructionCount()
-                            : toolbarSelectedInstructionIndices.back() + 1U;
-            }
+                if (ImGui::IsItemHovered(
+                    ImGuiHoveredFlags_AllowWhenDisabled
+                )) {
+                    ImGui::SetTooltip(
+                        canCopy
+                            ? "Copy selected gates [Ctrl+C]"
+                            : "Select one or more gates to copy."
+                    );
+                }
 
-            ImGui::SameLine();
+                if (!canCopy) {
+                    ImGui::EndDisabled();
+                }
 
-            if (!canCopy) {
-                ImGui::BeginDisabled();
-            }
+                ImGui::SameLine();
 
-            if (ImGui::SmallButton("Save block")) {
-                reusableSubcircuitName_.fill('\0');
-                ImGui::OpenPopup("Save reusable block");
-            }
+                const bool canPaste =
+                        !instructionClipboard_.empty() &&
+                        !pendingGate_.has_value();
 
-            if (ImGui::IsItemHovered(
-                ImGuiHoveredFlags_AllowWhenDisabled
-            )) {
-                ImGui::SetTooltip(
-                    canCopy
-                        ? "Keep the selected gates in the reusable block library."
-                        : "Select one or more gates to save a reusable block."
-                );
-            }
+                if (!canPaste) {
+                    ImGui::BeginDisabled();
+                }
 
-            if (!canCopy) {
-                ImGui::EndDisabled();
+                const bool pasteButtonPressed =
+                        ImGui::SmallButton("Paste");
+
+                if (ImGui::IsItemHovered(
+                    ImGuiHoveredFlags_AllowWhenDisabled
+                )) {
+                    ImGui::SetTooltip(
+                        canPaste
+                            ? "Paste after the current selection [Ctrl+V]"
+                            : "Copy gates before pasting."
+                    );
+                }
+
+                if (!canPaste) {
+                    ImGui::EndDisabled();
+                }
+
+                ImGui::SameLine();
+
+                if (!canCopy) {
+                    ImGui::BeginDisabled();
+                }
+
+                const bool duplicateButtonPressed =
+                        ImGui::SmallButton("Duplicate");
+
+                if (ImGui::IsItemHovered(
+                    ImGuiHoveredFlags_AllowWhenDisabled
+                )) {
+                    ImGui::SetTooltip(
+                        canCopy
+                            ? "Duplicate selected gates [Ctrl+D]"
+                            : "Select one or more gates to duplicate."
+                    );
+                }
+
+                if (!canCopy) {
+                    ImGui::EndDisabled();
+                }
+
+                const auto copySelectionToClipboard =
+                        [&]() {
+                    const std::vector<circuit::CircuitInstructionSnapshot> allInstructions =
+                            circuit_.instructionSnapshots();
+
+                    instructionClipboard_.clear();
+                    instructionClipboard_.reserve(
+                        toolbarSelectedInstructionIndices.size()
+                    );
+
+                    for (
+                        const std::size_t instructionIndex :
+                            toolbarSelectedInstructionIndices
+                    ) {
+                        if (instructionIndex < allInstructions.size()) {
+                            instructionClipboard_.push_back(
+                                allInstructions[instructionIndex]
+                            );
+                        }
+                    }
+                };
+
+                if (
+                    canCopy &&
+                    (
+                        copyButtonPressed ||
+                        copyShortcutPressed
+                    )
+                ) {
+                    copySelectionToClipboard();
+                }
+
+                if (
+                    canCopy &&
+                    (
+                        duplicateButtonPressed ||
+                        duplicateShortcutPressed
+                    )
+                ) {
+                    copySelectionToClipboard();
+                    queuedClipboardInsertionIndex_ =
+                            toolbarSelectedInstructionIndices.back() + 1U;
+                } else if (
+                    canPaste &&
+                    (
+                        pasteButtonPressed ||
+                        pasteShortcutPressed
+                    )
+                ) {
+                    queuedClipboardInsertionIndex_ =
+                            toolbarSelectedInstructionIndices.empty()
+                                ? circuit_.instructionCount()
+                                : toolbarSelectedInstructionIndices.back() + 1U;
+                }
+
+                ImGui::SameLine();
+
+                if (!canCopy) {
+                    ImGui::BeginDisabled();
+                }
+
+                if (ImGui::SmallButton("Save block")) {
+                    reusableSubcircuitName_.fill('\0');
+                    ImGui::OpenPopup("Save reusable block");
+                }
+
+                if (ImGui::IsItemHovered(
+                    ImGuiHoveredFlags_AllowWhenDisabled
+                )) {
+                    ImGui::SetTooltip(
+                        canCopy
+                            ? "Keep the selected gates in the reusable block library."
+                            : "Select one or more gates to save a reusable block."
+                    );
+                }
+
+                if (!canCopy) {
+                    ImGui::EndDisabled();
+                }
             }
 
             if (
@@ -1404,7 +1357,7 @@ namespace quantum_sim::gui {
                     ImGuiCond_Always
                 );
 
-                ImGui::Begin("Inspector");
+                ImGui::Begin("Inspector", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
                 inspectorPanel_.draw(
                     session_,
                     snapshot,
@@ -1431,7 +1384,7 @@ namespace quantum_sim::gui {
                 ImGuiCond_Always
             );
 
-            ImGui::Begin("Gate Library");
+            ImGui::Begin("Gate Library", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
 
             drawAlgorithmScripts();
 
@@ -1453,6 +1406,46 @@ namespace quantum_sim::gui {
 
             ImGui::End();
 
+        };
+
+        bool captureFailed = false;
+
+        while (glfwWindowShouldClose(window) == GLFW_FALSE) {
+            // Read operating-system events:
+            // keyboard, mouse, resizing and closing.
+            glfwPollEvents();
+
+            // Begin a new Dear ImGui frame.
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplGlfw_NewFrame();
+            ImGui::NewFrame();
+
+            // Keep the regular JetBrains Mono face active for the complete UI pass.
+            pushApplicationFont();
+
+            handleGlobalShortcuts();
+            applyQueuedProjectOpen();
+            applyQueuedQasmOpen();
+            applyQueuedPreset();
+            applyQueuedCircuitEdits();
+            adoptCompletedSimulationHistory();
+            autosaveProjectIfDue();
+
+            debug::DebuggerSnapshot snapshot =
+                    session_.snapshot();
+
+            // Playback can mutate the session, so refresh the snapshot afterward.
+            applyPlayback(session_, snapshot);
+            snapshot = session_.snapshot();
+            synchronizeDensityLayer(snapshot);
+
+            drawBackdrop();
+            drawTopBar(session_, snapshot);
+            drawRecoveryPrompt();
+            snapshot = session_.snapshot();
+            synchronizeDensityLayer(snapshot);
+
+            drawWorkspace(snapshot);
             drawBottomStatus(snapshot);
 
             popApplicationFont();
@@ -1574,15 +1567,27 @@ namespace quantum_sim::gui {
         style.WindowBorderSize = 1.0F;
         style.FrameBorderSize = 1.0F;
         style.WindowPadding = ImVec2{12.0F, 10.0F};
-        style.FramePadding = ImVec2{10.0F, 7.0F};
-        style.ItemSpacing = ImVec2{8.0F, 8.0F};
+        style.FramePadding = ImVec2{8.0F, 5.0F};
+        style.ScrollbarSize = 10.0F;
+        style.GrabMinSize = 12.0F;
+        style.WindowTitleAlign = ImVec2{0.0F, 0.5F};
+        style.DisabledAlpha = 0.53F;
+        style.ItemSpacing = ImVec2{7.0F, 6.0F};
 
         ImVec4 *colors =
                 style.Colors;
 
+        colors[ImGuiCol_Text] = ImVec4{0.88F, 0.92F, 0.98F, 1.0F};
+        colors[ImGuiCol_TextDisabled] = ImVec4{0.56F, 0.65F, 0.76F, 1.0F};
+        colors[ImGuiCol_Separator] = ImVec4{0.16F, 0.25F, 0.36F, 0.85F};
+        colors[ImGuiCol_ScrollbarBg] = ImVec4{0.03F, 0.05F, 0.08F, 1.0F};
+        colors[ImGuiCol_ScrollbarGrab] = ImVec4{0.19F, 0.31F, 0.44F, 1.0F};
+        colors[ImGuiCol_ScrollbarGrabHovered] = ImVec4{0.26F, 0.48F, 0.65F, 1.0F};
+        colors[ImGuiCol_ScrollbarGrabActive] = ImVec4{0.34F, 0.74F, 1.0F, 1.0F};
+        colors[ImGuiCol_PopupBg] = ImVec4{0.045F, 0.070F, 0.105F, 0.99F};
         colors[ImGuiCol_WindowBg] = ImVec4{0.035F, 0.050F, 0.075F, 0.92F};
         colors[ImGuiCol_ChildBg] = ImVec4{0.035F, 0.050F, 0.075F, 0.78F};
-        colors[ImGuiCol_Border] = ImVec4{0.18F, 0.30F, 0.43F, 0.95F};
+        colors[ImGuiCol_Border] = ImVec4{0.16F, 0.25F, 0.36F, 0.92F};
         colors[ImGuiCol_FrameBg] = ImVec4{0.045F, 0.070F, 0.105F, 0.95F};
         colors[ImGuiCol_FrameBgHovered] = ImVec4{0.070F, 0.145F, 0.205F, 1.0F};
         colors[ImGuiCol_FrameBgActive] = ImVec4{0.120F, 0.200F, 0.270F, 1.0F};
@@ -1595,8 +1600,8 @@ namespace quantum_sim::gui {
         colors[ImGuiCol_CheckMark] = ImVec4{1.0F, 0.74F, 0.16F, 1.0F};
         colors[ImGuiCol_SliderGrab] = ImVec4{0.34F, 0.74F, 1.0F, 1.0F};
         colors[ImGuiCol_SliderGrabActive] = ImVec4{1.0F, 0.78F, 0.22F, 1.0F};
-        colors[ImGuiCol_TitleBg] = ImVec4{0.030F, 0.045F, 0.070F, 0.96F};
-        colors[ImGuiCol_TitleBgActive] = ImVec4{0.045F, 0.075F, 0.110F, 0.98F};
+        colors[ImGuiCol_TitleBg] = ImVec4{0.058F, 0.090F, 0.132F, 1.0F};
+        colors[ImGuiCol_TitleBgActive] = ImVec4{0.075F, 0.13F, 0.19F, 1.0F};
     }
 
     void GuiApplication::pushApplicationFont() const {
@@ -1644,6 +1649,12 @@ namespace quantum_sim::gui {
             )
         ) {
             cancelGatePlacement();
+            return;
+        }
+
+        if (densityFocusMode_ && ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
+            !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+            densityFocusMode_ = false;
             return;
         }
 
@@ -2029,7 +2040,7 @@ namespace quantum_sim::gui {
         ImGui::Begin(
             "Density Volume 3D",
             nullptr,
-            ImGuiWindowFlags_NoScrollbar |
+            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
             ImGuiWindowFlags_NoScrollWithMouse
         );
 
@@ -2050,23 +2061,21 @@ namespace quantum_sim::gui {
                     );
         }
 
-        bool viewOptionsChanged = false;
-
-        if (canvasMode_ != CanvasMode::LayerStack) {
-            ImGui::BeginDisabled();
+        if (ImGui::Button(densityFocusMode_ ? "Restore" : "Expand")) {
+            densityFocusMode_ = !densityFocusMode_;
         }
-
-        viewOptionsChanged =
-                ImGui::Checkbox(
-                    "Isolate layer",
-                    &isolateDensityLayer_
-                ) ||
-                viewOptionsChanged;
-
-        if (canvasMode_ != CanvasMode::LayerStack) {
-            ImGui::EndDisabled();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Toggle full workspace view. Esc restores the layout.");
         }
-
+        ImGui::SameLine();
+        if (ImGui::Button("Reset view")) {
+            densityVolumeCamera_.reset();
+        }
+        ImGui::SameLine();
+        const bool floorField = canvasMode_ == density_volume::VisualizationMode::FloorField;
+        ImGui::BeginDisabled(floorField);
+        const bool isolationToggled = ImGui::Checkbox("Isolate layer", &isolateDensityLayer_);
+        ImGui::EndDisabled();
         ImGui::SameLine();
 
         const bool canCompare =
@@ -2100,16 +2109,15 @@ namespace quantum_sim::gui {
                         );
         }
 
-        viewOptionsChanged =
-                comparisonToggled ||
-                viewOptionsChanged;
-
         if (
             compareDensityLayers_ &&
             canCompare
         ) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("reference");
+            if (size.x >= 740.0F) {
+                ImGui::SameLine();
+            }
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextDisabled("Reference");
             ImGui::SameLine();
 
             if (
@@ -2117,7 +2125,6 @@ namespace quantum_sim::gui {
                 comparisonDensityLayer_ > 0U
             ) {
                 --comparisonDensityLayer_;
-                viewOptionsChanged = true;
             }
 
             ImGui::SameLine();
@@ -2141,8 +2148,6 @@ namespace quantum_sim::gui {
                         static_cast<std::size_t>(
                             comparisonLayerValue
                         );
-
-                viewOptionsChanged = true;
             }
 
             ImGui::SameLine();
@@ -2152,11 +2157,22 @@ namespace quantum_sim::gui {
                 comparisonDensityLayer_ + 1U < layerCount
             ) {
                 ++comparisonDensityLayer_;
-                viewOptionsChanged = true;
             }
         }
 
-        if (viewOptionsChanged) {
+        if (densityFocusMode_ && layerCount > 1U) {
+            if (size.x >= 1100.0F) {
+                ImGui::SameLine(0.0F, 20.0F);
+            }
+            int layer = static_cast<int>(selectedDensityLayer_);
+            ImGui::SetNextItemWidth(-1.0F);
+            if (ImGui::SliderInt("##VolumeStep", &layer, 0, static_cast<int>(layerCount - 1U), "Step %d")) {
+                playbackPaused_ = true;
+                selectDensityLayer(static_cast<std::size_t>(layer));
+            }
+        }
+
+        if (isolationToggled || comparisonToggled) {
             densityVolumeCameraFramePending_ = true;
         }
 
@@ -2164,7 +2180,7 @@ namespace quantum_sim::gui {
                 ImGui::GetContentRegionAvail();
 
         const float footerHeight =
-                ImGui::GetTextLineHeightWithSpacing() * 2.0F;
+                ImGui::GetTextLineHeightWithSpacing();
 
         const ImVec2 imageSize{
             std::max(1.0F, available.x),
@@ -2194,15 +2210,8 @@ namespace quantum_sim::gui {
                     )
                 );
 
-        const density_volume::VisualizationMode visualizationMode =
-                canvasMode_ == CanvasMode::FloorField
-                    ? density_volume::VisualizationMode::FloorField
-                    : density_volume::VisualizationMode::LayerStack;
-
         const density_volume::SceneViewOptions sceneViewOptions{
-            .isolateSelectedLayer =
-                isolateDensityLayer_ &&
-                canvasMode_ == CanvasMode::LayerStack,
+            .isolateSelectedLayer = isolateDensityLayer_ && !floorField,
             .comparisonLayer =
                 compareDensityLayers_ && canCompare
                     ? std::optional<std::size_t>{
@@ -2214,7 +2223,7 @@ namespace quantum_sim::gui {
         densityVolumeRenderer_.updateScene(
             densityVolumeStack_,
             selectedDensityLayer_,
-            visualizationMode,
+            canvasMode_,
             sceneViewOptions
         );
 
@@ -2222,60 +2231,19 @@ namespace quantum_sim::gui {
                 static_cast<float>(framebufferWidth) /
                 static_cast<float>(framebufferHeight);
 
-        if (
-            densityVolumeCameraFramePending_ ||
-            !densityVolumeCamera_.isFramed()
-        ) {
-            densityVolumeCamera_.frameScene(
-                densityVolumeRenderer_.framingMinimum(),
-                densityVolumeRenderer_.framingMaximum(),
-                viewportAspect,
-                visualizationMode ==
-                    density_volume::VisualizationMode::FloorField
-            );
+        const auto minimum = densityVolumeRenderer_.framingMinimum();
+        const auto maximum = densityVolumeRenderer_.framingMaximum();
+        if (densityVolumeCameraFramePending_ || !densityVolumeCamera_.isFramed()) {
+            densityVolumeCamera_.frameScene(minimum, maximum, viewportAspect, floorField);
             densityVolumeCameraFramePending_ = false;
         } else {
-            // The complete planned history keeps untouched playback stable.
-            // Reapplying its bounds also adapts the reset composition when the
-            // viewport aspect changes. Manual input retains the live pose.
-            densityVolumeCamera_.updateSceneBounds(
-                densityVolumeRenderer_.framingMinimum(),
-                densityVolumeRenderer_.framingMaximum(),
-                viewportAspect,
-                visualizationMode ==
-                    density_volume::VisualizationMode::FloorField
-            );
+            densityVolumeCamera_.updateSceneBounds(minimum, maximum, viewportAspect, floorField);
         }
-
-        densityVolumeCamera_.update(ImGui::GetIO().DeltaTime);
-
-        densityVolumeRenderer_.render(
-            framebufferWidth,
-            framebufferHeight,
-            selectedDensityLayer_,
-            densityVolumeHeatAmount_,
-            static_cast<float>(ImGui::GetTime()),
-            densityVolumeCamera_
-        );
-
-        const ImTextureRef densityVolumeTexture{
-            static_cast<ImTextureID>(densityVolumeRenderer_.colorTexture())
-        };
 
         const ImVec2 imageOrigin =
                 ImGui::GetCursorScreenPos();
 
-        // OpenGL framebuffer textures have a bottom-left origin, so the image
-        // UVs are vertically flipped for Dear ImGui's top-left coordinate space.
-        ImGui::Image(
-            densityVolumeTexture,
-            imageSize,
-            ImVec2{0.0F, 1.0F},
-            ImVec2{1.0F, 0.0F}
-        );
-
-        // The invisible input surface keeps all camera gestures scoped to Density Volume.
-        ImGui::SetCursorScreenPos(imageOrigin);
+        // Process gestures before rendering so the displayed frame and picking agree.
         ImGui::InvisibleButton(
             "##DensityVolumeViewportInput",
             imageSize,
@@ -2306,7 +2274,7 @@ namespace quantum_sim::gui {
             densityVolumePointerDragged_ = true;
 
             if (io.KeyShift) {
-                densityVolumeCamera_.pan(io.MouseDelta.x, io.MouseDelta.y);
+                densityVolumeCamera_.pan(io.MouseDelta.x, io.MouseDelta.y, imageSize.y);
             } else {
                 densityVolumeCamera_.orbit(io.MouseDelta.x, io.MouseDelta.y);
             }
@@ -2317,7 +2285,7 @@ namespace quantum_sim::gui {
             ImGui::IsMouseDragging(ImGuiMouseButton_Right, 3.0F)
         ) {
             densityVolumePointerDragged_ = true;
-            densityVolumeCamera_.pan(io.MouseDelta.x, io.MouseDelta.y);
+            densityVolumeCamera_.pan(io.MouseDelta.x, io.MouseDelta.y, imageSize.y);
         }
 
         if (viewportHovered && std::abs(io.MouseWheel) > 0.0F) {
@@ -2331,6 +2299,27 @@ namespace quantum_sim::gui {
         ) {
             densityVolumeCamera_.reset();
         }
+
+        densityVolumeCamera_.update(ImGui::GetIO().DeltaTime);
+
+        densityVolumeRenderer_.render(
+            framebufferWidth,
+            framebufferHeight,
+            selectedDensityLayer_,
+            densityVolumeHeatAmount_,
+            static_cast<float>(ImGui::GetTime()),
+            densityVolumeCamera_
+        );
+
+        const ImTextureRef densityVolumeTexture{
+            static_cast<ImTextureID>(densityVolumeRenderer_.colorTexture())
+        };
+
+        ImGui::GetWindowDrawList()->AddImage(
+            densityVolumeTexture, imageOrigin,
+            {imageOrigin.x + imageSize.x, imageOrigin.y + imageSize.y},
+            {0.0F, 1.0F}, {1.0F, 0.0F}
+        );
 
         std::optional<density_volume::Selection> hoveredCell;
 
@@ -2513,13 +2502,12 @@ namespace quantum_sim::gui {
                     : densityVolumeStack_.layers[selectedDensityLayer_].dimension;
 
         ImGui::TextDisabled(
-            "%s | LAYER %zu/%zu | \xCF\x81 %zux%zu | fixed rounded voxels",
+            "%s | LAYER %zu/%zu | \xCF\x81 %zux%zu",
             compareDensityLayers_ && canCompare
                 ? "\xCE\x94 DENSITY"
-                : isolateDensityLayer_ &&
-                  canvasMode_ == CanvasMode::LayerStack
+                : sceneViewOptions.isolateSelectedLayer
                     ? "ISOLATED LAYER"
-                    : canvasMode_ == CanvasMode::FloorField
+                    : floorField
                         ? "FLOOR FIELD"
                         : "LAYER STACK",
             selectedDensityLayer_,
@@ -2528,9 +2516,15 @@ namespace quantum_sim::gui {
             dimension
         );
 
-        ImGui::TextDisabled(
-            "LMB orbit | RMB / Shift+LMB pan | wheel zoom | R reset"
-        );
+        const char *gestures = available.x > 860.0F
+            ? "Drag to orbit   Right-drag to pan   Scroll to zoom"
+            : "Drag orbit  RMB pan  Wheel zoom";
+        const float gesturesX = ImGui::GetWindowWidth() - ImGui::CalcTextSize(gestures).x -
+                                ImGui::GetStyle().WindowPadding.x;
+        if (ImGui::GetItemRectMax().x + 8.0F < ImGui::GetWindowPos().x + gesturesX) {
+            ImGui::SameLine(gesturesX);
+            ImGui::TextDisabled("%s", gestures);
+        }
 
         ImGui::End();
     }
@@ -2639,6 +2633,8 @@ namespace quantum_sim::gui {
             ImGuiWindowFlags_NoScrollbar
         );
 
+        ImGui::SetCursorPosY(13.0F);
+        ImGui::AlignTextToFramePadding();
         if (jetBrainsMonoHeadingFont_ != nullptr) {
             ImGui::PushFont(jetBrainsMonoHeadingFont_);
         }
@@ -2667,7 +2663,7 @@ namespace quantum_sim::gui {
             simulationHistoryWorker_.busy()
                 ? "building"
                 : simulationBuildError_.empty()
-                    ? playbackPaused_ ? "settle" : "running"
+                    ? playbackPaused_ ? "Paused" : "Playing"
                     : "build failed"
         );
 
@@ -2681,107 +2677,64 @@ namespace quantum_sim::gui {
             );
         }
 
-        if (currentProjectPath_.has_value()) {
-            ImGui::SameLine();
-            ImGui::TextDisabled(
-                "%s%s",
-                currentProjectPath_->stem().string().c_str(),
-                circuitHasUnsavedEdits_ ? "*" : ""
-            );
+        const bool compact = viewport->WorkSize.x < 1200.0F;
+        const float playWidth = compact ? 68.0F : 98.0F;
+        const float stepWidth = compact ? 56.0F : 90.0F;
+        const float actionButtonWidth = compact ? 84.0F : 110.0F;
+        constexpr float modeWidth = 116.0F;
+        constexpr float modeGap = 17.0F;
+        const float actionWidth = modeWidth + modeGap + playWidth + stepWidth +
+                                  actionButtonWidth * 2 + 3.0F * ImGui::GetStyle().ItemSpacing.x;
+        const float actionsX = viewport->WorkSize.x - ImGui::GetStyle().WindowPadding.x - actionWidth;
+        if (currentProjectPath_) {
+            const auto title = currentProjectPath_->stem().string() + (circuitHasUnsavedEdits_ ? "*" : "");
+            if (ImGui::GetItemRectMax().x + ImGui::CalcTextSize(title.c_str()).x + 24.0F <
+                viewport->WorkPos.x + actionsX) {
+                ImGui::SameLine(0.0F, 16.0F);
+                ImGui::TextDisabled("%s", title.c_str());
+            }
         }
+        ImGui::SameLine(actionsX);
 
-        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 946.0F);
-
-        if (ImGui::Button("Open", ImVec2{72.0F, 0.0F})) {
-            queuedProjectOpenPath_ =
-                    NativeFileDialog::openProject();
+        const bool floorActive = canvasMode_ == density_volume::VisualizationMode::FloorField;
+        if (floorActive) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.08F, 0.20F, 0.29F, 1.0F});
         }
-
+        if (ImGui::Button("Floor Field", ImVec2{modeWidth, 0.0F})) {
+            canvasMode_ = floorActive ? density_volume::VisualizationMode::LayerStack : density_volume::VisualizationMode::FloorField;
+            densityVolumeCameraFramePending_ = true;
+        }
+        if (floorActive) {
+            ImGui::PopStyleColor();
+        }
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Open project [Ctrl+O]");
+            ImGui::SetTooltip("%s", floorActive ? "Return to Layer Stack" : "Show Floor Field");
         }
 
-        ImGui::SameLine();
-
-        if (ImGui::Button("Save", ImVec2{72.0F, 0.0F})) {
-            saveProject();
-        }
-
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip(
-                "%s",
-                projectStatusMessage_.empty()
-                    ? "Save project [Ctrl+S]"
-                    : projectStatusMessage_.c_str()
-            );
-        }
-
-        ImGui::SameLine();
-
-        drawExchangeMenu(snapshot);
-
-        ImGui::SameLine();
-
-        const auto modeButton =
-                [&](const char *label, const CanvasMode mode) {
-            const bool selected =
-                    canvasMode_ == mode;
-
-            if (selected) {
-                ImGui::PushStyleColor(
-                    ImGuiCol_Button,
-                    ImVec4{0.08F, 0.20F, 0.29F, 1.0F}
-                );
-                ImGui::PushStyleColor(
-                    ImGuiCol_ButtonHovered,
-                    ImVec4{0.10F, 0.28F, 0.39F, 1.0F}
-                );
-                ImGui::PushStyleColor(
-                    ImGuiCol_ButtonActive,
-                    ImVec4{0.12F, 0.34F, 0.46F, 1.0F}
-                );
-            }
-
-            const bool pressed =
-                    ImGui::Button(label, ImVec2{102.0F, 0.0F});
-
-            if (selected) {
-                ImGui::PopStyleColor(3);
-            }
-
-            if (pressed) {
-                if (canvasMode_ != mode) {
-                    canvasMode_ = mode;
-                    densityVolumeCameraFramePending_ = true;
-                }
-            }
-        };
-
-        modeButton("Layer Stack", CanvasMode::LayerStack);
-        ImGui::SameLine();
-        modeButton("Floor Field", CanvasMode::FloorField);
-
-        ImGui::SameLine();
+        ImGui::SameLine(0.0F, modeGap);
 
         if (simulationHistoryWorker_.busy()) {
             ImGui::BeginDisabled();
         }
 
+        ImGui::PushStyleColor(ImGuiCol_Button, IM_COL32(23, 93, 131, 255));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, IM_COL32(31, 120, 166, 255));
         if (ImGui::Button(
             playbackPaused_ ? "Play" : "Pause",
-            ImVec2{98.0F, 0.0F}
+            ImVec2{playWidth, 0.0F}
         )) {
             playbackPaused_ = !playbackPaused_;
             nextAutoStepAt_ = ImGui::GetTime() + 0.45;
         }
 
+        ImGui::PopStyleColor(2);
         ImGui::SameLine();
 
         if (!snapshot.canMoveNext) {
             ImGui::BeginDisabled();
         }
 
-        if (ImGui::Button("Step", ImVec2{90.0F, 0.0F})) {
+        if (ImGui::Button("Step", ImVec2{stepWidth, 0.0F})) {
             session.moveNext();
         }
 
@@ -2791,45 +2744,41 @@ namespace quantum_sim::gui {
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Restart", ImVec2{110.0F, 0.0F})) {
+        if (ImGui::Button("Restart", ImVec2{actionButtonWidth, 0.0F})) {
             session.restart();
             playbackPaused_ = true;
         }
 
         ImGui::SameLine();
 
-        if (ImGui::Button("Sample", ImVec2{110.0F, 0.0F})) {
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 201, 85, 255));
+        if (ImGui::Button("Sample", ImVec2{actionButtonWidth, 0.0F})) {
             sampleCurrentState(snapshot.afterState.get());
         }
+        ImGui::PopStyleColor();
 
         if (simulationHistoryWorker_.busy()) {
             ImGui::EndDisabled();
         }
 
+        drawProjectMenu(snapshot);
         ImGui::End();
     }
 
-    void GuiApplication::drawExchangeMenu(
+    void GuiApplication::drawProjectMenu(
         const debug::DebuggerSnapshot &snapshot
     ) {
-        if (ImGui::Button("I/O", ImVec2{78.0F, 0.0F})) {
-            ImGui::OpenPopup("CircuitExchange");
-        }
-
-        if (
-            !projectStatusMessage_.empty() &&
-            ImGui::IsItemHovered()
-        ) {
-            ImGui::SetTooltip(
-                "%s",
-                projectStatusMessage_.c_str()
-            );
-        }
-
-        if (!ImGui::BeginPopup("CircuitExchange")) {
+        if (!ImGui::BeginPopupContextWindow("CircuitExchange")) {
             return;
         }
 
+        if (ImGui::MenuItem("Open project...", "Ctrl+O")) {
+            queuedProjectOpenPath_ = NativeFileDialog::openProject();
+        }
+        if (ImGui::MenuItem("Save project", "Ctrl+S")) {
+            saveProject();
+        }
+        ImGui::Separator();
         ImGui::TextDisabled("Interchange");
         ImGui::Separator();
 
@@ -2838,125 +2787,37 @@ namespace quantum_sim::gui {
                     NativeFileDialog::openQasm();
         }
 
-        if (ImGui::MenuItem("Export OpenQASM...")) {
-            const auto path =
-                    NativeFileDialog::saveQasm();
-
-            if (path.has_value()) {
-                try {
-                    project::OpenQasmFile::save(
-                        path.value(),
-                        circuit_
-                    );
-
-                    projectStatusMessage_ =
-                            "OpenQASM circuit exported.";
-                } catch (const std::exception &error) {
-                    projectStatusMessage_ =
-                            std::string{
-                                "OpenQASM export failed: "
-                            } +
-                            error.what();
-                }
+        const auto exportFile = [&](const auto &path, const char *name, auto save, const auto &data) {
+            if (!path) return;
+            try {
+                save(*path, data);
+                projectStatusMessage_ = std::string{name} + " exported.";
+            } catch (const std::exception &error) {
+                projectStatusMessage_ = std::string{name} + " export failed: " + error.what();
             }
+        };
+
+        if (ImGui::MenuItem("Export OpenQASM...")) {
+            exportFile(NativeFileDialog::saveQasm(), "OpenQASM circuit", project::OpenQasmFile::save, circuit_);
         }
 
         ImGui::Separator();
         ImGui::TextDisabled("Readable exports");
-
         if (ImGui::MenuItem("Circuit diagram (SVG)...")) {
-            const auto path =
-                    NativeFileDialog::saveCircuitSvg();
-
-            if (path.has_value()) {
-                try {
-                    ExportFile::saveCircuitSvg(
-                        path.value(),
-                        circuit_
-                    );
-
-                    projectStatusMessage_ =
-                            "Circuit SVG exported.";
-                } catch (const std::exception &error) {
-                    projectStatusMessage_ =
-                            std::string{"SVG export failed: "} +
-                            error.what();
-                }
-            }
+            exportFile(NativeFileDialog::saveCircuitSvg(), "Circuit SVG", ExportFile::saveCircuitSvg, circuit_);
         }
-
         if (ImGui::MenuItem("Current state (CSV)...")) {
-            const auto path =
-                    NativeFileDialog::saveStateCsv();
-
-            if (path.has_value()) {
-                try {
-                    ExportFile::saveStateCsv(
-                        path.value(),
-                        snapshot.afterState.get()
-                    );
-
-                    projectStatusMessage_ =
-                            "State CSV exported.";
-                } catch (const std::exception &error) {
-                    projectStatusMessage_ =
-                            std::string{
-                                "State export failed: "
-                            } +
-                            error.what();
-                }
-            }
+            exportFile(NativeFileDialog::saveStateCsv(), "State CSV", ExportFile::saveStateCsv,
+                       snapshot.afterState.get());
         }
 
-        const bool hasDensityLayer =
-                !densityVolumeStack_.layers.empty();
-
-        if (!hasDensityLayer) {
-            ImGui::BeginDisabled();
-        }
-
-        if (
-            ImGui::MenuItem(
-                "Selected density layer (CSV)..."
-            )
-        ) {
-            const auto path =
-                    NativeFileDialog::saveDensityCsv();
-
-            if (path.has_value()) {
-                try {
-                    const std::size_t layerIndex =
-                            std::min(
-                                selectedDensityLayer_,
-                                densityVolumeStack_.
-                                    layers.size() - 1U
-                            );
-
-                    ExportFile::saveDensityCsv(
-                        path.value(),
-                        densityVolumeStack_.layers[
-                            layerIndex
-                        ]
-                    );
-
-                    projectStatusMessage_ =
-                            "Density CSV exported.";
-                } catch (const std::exception &error) {
-                    projectStatusMessage_ =
-                            std::string{
-                                "Density export failed: "
-                            } +
-                            error.what();
-                }
-            }
-        }
-
-        if (!hasDensityLayer) {
-            ImGui::EndDisabled();
+        const auto &layers = densityVolumeStack_.layers;
+        if (ImGui::MenuItem("Selected density layer (CSV)...", nullptr, false, !layers.empty())) {
+            const auto index = std::min(selectedDensityLayer_, layers.size() - 1U);
+            exportFile(NativeFileDialog::saveDensityCsv(), "Density CSV", ExportFile::saveDensityCsv, layers[index]);
         }
 
         ImGui::Separator();
-
         if (ImGui::BeginMenu("Recent projects")) {
             if (recentProjectPaths_.empty()) {
                 ImGui::TextDisabled("No recent projects");
@@ -2986,13 +2847,21 @@ namespace quantum_sim::gui {
             ImGui::EndMenu();
         }
 
+        if (!projectStatusMessage_.empty()) {
+            ImGui::Separator();
+            ImGui::PushTextWrapPos(360.0F);
+            ImGui::TextDisabled("%s", projectStatusMessage_.c_str());
+            ImGui::PopTextWrapPos();
+        }
         ImGui::EndPopup();
     }
 
     void GuiApplication::drawAlgorithmScripts() {
         ImGui::SeparatorText("Algorithm");
 
-        ImGui::TextDisabled("Next circuit qubits");
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Qubits");
+        ImGui::SameLine();
         ImGui::SetNextItemWidth(-1.0F);
         ImGui::SliderInt(
             "##RegisterQubits",
@@ -3034,6 +2903,7 @@ namespace quantum_sim::gui {
         const float buttonWidth =
                 (width - spacing) * 0.5F;
 
+        const float presetHeight = ImGui::GetWindowHeight() < 810.0F ? 30.0F : 36.0F;
         const auto scriptButton =
                 [&](
                     const char *label,
@@ -3061,13 +2931,23 @@ namespace quantum_sim::gui {
             const ImVec2 buttonMinimum =
                     ImGui::GetCursorScreenPos();
 
-            const bool clicked =
-                    ImGui::Button(
-                        drawRaisedRegisterPower
-                            ? "##plus-register"
-                            : label,
-                        ImVec2{buttonWidth, 42.0F}
-                    );
+            const bool fitLabel = !drawRaisedRegisterPower &&
+                ImGui::CalcTextSize(label).x + 12.0F > buttonWidth;
+            ImGui::PushID(label);
+            const bool clicked = ImGui::Button(
+                drawRaisedRegisterPower || fitLabel ? "##preset" : label,
+                ImVec2{buttonWidth, presetHeight}
+            );
+            ImGui::PopID();
+            if (fitLabel) {
+                const float fontSize = ImGui::GetFontSize() * (buttonWidth - 10.0F) /
+                                       ImGui::CalcTextSize(label).x;
+                ImGui::GetWindowDrawList()->AddText(
+                    ImGui::GetFont(), fontSize,
+                    {buttonMinimum.x + 5.0F, buttonMinimum.y + (presetHeight - fontSize) * 0.5F},
+                    ImGui::GetColorU32(ImGuiCol_Text), label
+                );
+            }
 
             if (drawRaisedRegisterPower) {
                 constexpr float superscriptScale =
@@ -3387,9 +3267,9 @@ namespace quantum_sim::gui {
         const float rowSpacing =
                 ImGui::GetStyle().ItemSpacing.y;
 
-        const float catalogHeight =
-                6.0F * 42.0F +
-                5.0F * rowSpacing;
+        constexpr std::array pageSizes{firstPage.size(), secondPage.size(), thirdPage.size(), fourthPage.size()};
+        const float rows = static_cast<float>((pageSizes[algorithmPage_] + 1U) / 2U);
+        const float catalogHeight = rows * presetHeight + (rows - 1.0F) * rowSpacing;
 
         ImGui::BeginChild(
             "AlgorithmCatalog",
@@ -4387,7 +4267,11 @@ namespace quantum_sim::gui {
             ImGuiWindowFlags_NoScrollbar
         );
 
-        ImGui::TextDisabled("| outcome");
+        ImGui::SetCursorPosY(6.0F);
+        ImGui::TextDisabled("%zu qubits    %zu states    %zu gates", circuit_.qubitCount(),
+                            snapshot.afterState.get().stateCount(), snapshot.stepCount);
+        ImGui::SameLine(0.0F, 24.0F);
+        ImGui::TextDisabled("Outcome");
         ImGui::SameLine();
         ImGui::TextColored(
             ImVec4{0.48F, 0.74F, 1.0F, 1.0F},
@@ -4395,22 +4279,8 @@ namespace quantum_sim::gui {
             lastSampleLabel_.c_str()
         );
 
-        ImGui::SameLine();
-        ImGui::TextDisabled("| states %zu", snapshot.afterState.get().stateCount());
-
-        ImGui::SameLine();
-        ImGui::TextDisabled(
-            "| %.0f FPS",
-            ImGui::GetIO().Framerate
-        );
-
-        ImGui::SameLine();
-        ImGui::TextDisabled(
-            "| %s",
-            canvasMode_ == CanvasMode::FloorField
-                ? "floor field"
-                : "layer stack"
-        );
+        ImGui::SameLine(ImGui::GetWindowWidth() - 95.0F);
+        ImGui::TextDisabled("%.0f FPS", ImGui::GetIO().Framerate);
 
         ImGui::End();
     }

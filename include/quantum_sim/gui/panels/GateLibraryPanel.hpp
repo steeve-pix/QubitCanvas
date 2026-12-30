@@ -108,13 +108,14 @@ namespace quantum_sim::gui {
         std::size_t gatePage_{0U};
 
         /**
-         * Draws one square gate button and its matrix preview tooltip.
+         * Draws one gate button and its matrix preview tooltip.
          *
          * @param gate Gate name and explanatory text.
          * @param selected Whether this gate is currently selected.
+         * @param width Width allocated by the category grid.
          * @return True when the button was clicked.
          */
-        [[nodiscard]] bool drawGateButton(const GateDescriptor &gate, bool selected);
+        [[nodiscard]] bool drawGateButton(const GateDescriptor &gate, bool selected, float width);
 
         /**
          * Draws a compact, formatted matrix for one hovered gate.
@@ -128,11 +129,6 @@ namespace quantum_sim::gui {
          * @return True when gateName matches selectedGate_.
          */
         [[nodiscard]] bool isGateSelected(const char *gateName) const noexcept;
-
-        /**
-         * @return True when another gate button fits on the current row.
-         */
-        [[nodiscard]] bool canPlaceNextGateButton() const;
 
         /**
          * Draws a titled group of gate buttons.

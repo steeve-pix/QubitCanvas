@@ -288,11 +288,14 @@ int main(const int argumentCount, char *arguments[]) {
             const std::filesystem::path executablePath =
                     std::filesystem::absolute(arguments[0]);
 
-            if (executablePath.has_parent_path()) {
-                std::filesystem::current_path(
-                    executablePath.parent_path()
-                );
+            auto dataDirectory = executablePath.parent_path();
+#ifdef __APPLE__
+            if (dataDirectory.filename() == "MacOS" &&
+                dataDirectory.parent_path().filename() == "Contents") {
+                dataDirectory = dataDirectory.parent_path() / "Resources";
             }
+#endif
+            std::filesystem::current_path(dataDirectory);
         }
 
         const CommandLineOptions options =

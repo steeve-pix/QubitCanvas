@@ -4,7 +4,7 @@
 
 namespace quantum_sim::gui::density_volume {
     /**
-     * Smoothed orbit camera matching QuantumAtom's mouse behavior.
+     * Orbit camera for the complete density stack and floor field.
      */
     class CameraController {
     public:
@@ -29,10 +29,8 @@ namespace quantum_sim::gui::density_volume {
         /**
          * Refreshes scene-aware framing, reset, and clipping bounds.
          *
-         * Layer-stack playback supplies the complete planned history, so its
-         * untouched camera remains stable while layers are revealed. Once the
-         * user orbits, pans, or zooms, the live pose remains untouched and only
-         * a later reset uses the latest composition.
+         * Stack framing uses the full planned history. Manual orientation,
+         * pan and relative zoom persist as the volume changes size.
          *
          * @param minimum Minimum corner of the complete scene.
          * @param maximum Maximum corner of the complete scene.
@@ -54,7 +52,7 @@ namespace quantum_sim::gui::density_volume {
         void update(float deltaTime) noexcept;
 
         /**
-         * Applies QuantumAtom-style left-drag orbit input.
+         * Orbits around the current focus.
          *
          * @param deltaX Horizontal mouse delta in pixels.
          * @param deltaY Vertical mouse delta in pixels.
@@ -62,15 +60,16 @@ namespace quantum_sim::gui::density_volume {
         void orbit(float deltaX, float deltaY) noexcept;
 
         /**
-         * Applies QuantumAtom-style right-drag or Shift+left-drag panning.
+         * Pans in the camera plane using logical viewport coordinates.
          *
          * @param deltaX Horizontal mouse delta in pixels.
          * @param deltaY Vertical mouse delta in pixels.
+         * @param viewportHeight Height in the same units as the mouse deltas.
          */
-        void pan(float deltaX, float deltaY);
+        void pan(float deltaX, float deltaY, float viewportHeight = 720.0F);
 
         /**
-         * Applies mouse-wheel dolly input.
+         * Adjusts optical zoom with the mouse wheel.
          *
          * @param wheelDelta Positive values move toward the scene.
          */
@@ -110,19 +109,21 @@ namespace quantum_sim::gui::density_volume {
         float distance_{20.0F};
         Vector3 target_{};
 
-        float targetYawDegrees_{-40.0F};
-        float targetPitchDegrees_{20.0F};
-        float targetDistance_{20.0F};
-        Vector3 destinationTarget_{};
+        Vector3 minimum_{};
+        Vector3 maximum_{};
+        Vector3 center_{};
+        Vector3 panOffset_{};
+        float aspect_{1.0F};
+        float launchYawDegrees_{};
+        float launchPitchDegrees_{};
+        float zoomScale_{1.0F};
+        float sceneRadius_{1.0F};
+        bool manualAngle_{false};
+        float fieldOfView_{46.0F};
+        float fitPadding_{1.0F};
+        float requestedZoom_{1.0F};
 
-        float launchYawDegrees_{-40.0F};
-        float launchPitchDegrees_{20.0F};
-        float launchDistance_{20.0F};
-        Vector3 launchTarget_{};
-        float focusRadius_{4.0F};
-        float sceneRadius_{4.0F};
-        float smoothness_{2.5F};
-        bool userControlled_{false};
+        [[nodiscard]] float fitDistance() const noexcept;
         bool framed_{false};
     };
 }

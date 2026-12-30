@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(
         QubitCanvas
-        VERSION 0.1.0
+        VERSION 0.2.0
         DESCRIPTION "Interactive quantum circuit editor and density-volume visualizer"
         HOMEPAGE_URL "https://github.com/steeve-pix/QubitCanvas"
         LANGUAGES C CXX
@@ -205,18 +205,30 @@ if (APPLE)
     )
 endif ()
 
+if (APPLE)
+    set(runtime_assets "$<TARGET_BUNDLE_CONTENT_DIR:qubit_canvas>/Resources/assets")
+else ()
+    set(runtime_assets "$<TARGET_FILE_DIR:qubit_canvas>/assets")
+endif ()
+
 add_custom_command(
-        TARGET qubit_canvas
-        POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-        "${CMAKE_SOURCE_DIR}/assets"
-        "$<TARGET_FILE_DIR:qubit_canvas>/assets"
+        TARGET qubit_canvas POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "${runtime_assets}"
+        VERBATIM
 )
+
+if (APPLE)
+    # Seal the bundle after copying resources, including on Apple Silicon.
+    add_custom_command(
+            TARGET qubit_canvas POST_BUILD
+            COMMAND codesign --force --sign - "$<TARGET_BUNDLE_DIR:qubit_canvas>"
+            VERBATIM
+    )
+endif ()
 
 target_link_libraries(
         qubit_canvas
         PRIVATE
-        qubit_canvas_core
         qubit_canvas_gui
 )
 
@@ -255,18 +267,15 @@ install(
         BUNDLE DESTINATION .
 )
 
-if (APPLE)
-    # main() resolves runtime data beside the executable. For a macOS bundle,
-    # that executable lives in Contents/MacOS.
-    install(
-            DIRECTORY assets
-            DESTINATION "qubit_canvas.app/Contents/MacOS"
-    )
-else ()
+if (NOT APPLE)
     install(DIRECTORY assets DESTINATION .)
+elseif (CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
+    # Also allow Intel users to launch directly from a terminal.
+    install(PROGRAMS "$<TARGET_FILE:qubit_canvas>" DESTINATION bin)
+    install(DIRECTORY assets DESTINATION bin)
 endif ()
 
-install(FILES README.md 0xthyz.cpp DESTINATION .)
+install(FILES README.md LICENSE DESTINATION .)
 
 set(CPACK_PACKAGE_NAME "QubitCanvas")
 set(CPACK_PACKAGE_VENDOR "steeve-pix")

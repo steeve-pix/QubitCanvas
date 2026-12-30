@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
@@ -15,15 +14,6 @@
 namespace quantum_sim::gui::density_volume {
     namespace {
         /**
-         * Axis-aligned bounds for the visible solid portion of an instance scene.
-         */
-        struct VisibleVoxelBounds {
-            Vector3 minimum;
-            Vector3 maximum;
-            bool valid{false};
-        };
-
-        /**
          * One vertex in the low-profile beveled reference plinth.
          */
         struct ReferenceSurfaceVertex {
@@ -31,83 +21,20 @@ namespace quantum_sim::gui::density_volume {
             float normal[3]{};
         };
 
-        /**
-         * Measures only instances currently submitted to the solid voxel pass.
-         *
-         * @param voxels Complete ordered instance list.
-         * @param visibleCount Prefix length rendered for the selected layer.
-         * @return Bounds around visible solids, or an invalid result when empty.
-         */
-        [[nodiscard]] VisibleVoxelBounds calculateVisibleVoxelBounds(
-            const std::vector<VoxelInstance> &voxels,
-            const std::size_t visibleCount
-        ) noexcept {
-            const std::size_t safeCount =
-                    std::min(
-                        visibleCount,
-                        voxels.size()
-                    );
-
-            if (safeCount == 0U) {
-                return VisibleVoxelBounds{};
-            }
-
-            VisibleVoxelBounds bounds;
-            bounds.minimum = Vector3{
-                std::numeric_limits<float>::max(),
-                std::numeric_limits<float>::max(),
-                std::numeric_limits<float>::max()
+        void bindInstanceAttributes(const unsigned int buffer) {
+            glBindBuffer(GL_ARRAY_BUFFER, buffer);
+            const auto attribute = [](unsigned int location, int components, std::size_t offset) {
+                glVertexAttribPointer(location, components, GL_FLOAT, GL_FALSE, sizeof(VoxelInstance),
+                                      reinterpret_cast<const void *>(offset));
+                glEnableVertexAttribArray(location);
+                glVertexAttribDivisor(location, 1);
             };
-            bounds.maximum = Vector3{
-                std::numeric_limits<float>::lowest(),
-                std::numeric_limits<float>::lowest(),
-                std::numeric_limits<float>::lowest()
-            };
-
-            for (std::size_t index = 0U; index < safeCount; ++index) {
-                const VoxelInstance &voxel =
-                        voxels[index];
-
-                const Vector3 halfSize{
-                    voxel.size.x * 0.5F,
-                    voxel.size.y * 0.5F,
-                    voxel.size.z * 0.5F
-                };
-
-                bounds.minimum.x =
-                        std::min(
-                            bounds.minimum.x,
-                            voxel.center.x - halfSize.x
-                        );
-                bounds.minimum.y =
-                        std::min(
-                            bounds.minimum.y,
-                            voxel.center.y - halfSize.y
-                        );
-                bounds.minimum.z =
-                        std::min(
-                            bounds.minimum.z,
-                            voxel.center.z - halfSize.z
-                        );
-                bounds.maximum.x =
-                        std::max(
-                            bounds.maximum.x,
-                            voxel.center.x + halfSize.x
-                        );
-                bounds.maximum.y =
-                        std::max(
-                            bounds.maximum.y,
-                            voxel.center.y + halfSize.y
-                        );
-                bounds.maximum.z =
-                        std::max(
-                            bounds.maximum.z,
-                            voxel.center.z + halfSize.z
-                        );
-            }
-
-            bounds.valid = true;
-            return bounds;
+            attribute(2, 3, offsetof(VoxelInstance, center));
+            attribute(3, 3, offsetof(VoxelInstance, size));
+            attribute(4, 3, offsetof(VoxelInstance, color));
+            // The material triple contains magnitude, layer and picking ID.
+            attribute(5, 3, offsetof(VoxelInstance, magnitude));
+            attribute(6, 1, offsetof(VoxelInstance, gateAccent));
         }
 
         [[nodiscard]] unsigned int compileShader(
@@ -326,134 +253,29 @@ namespace quantum_sim::gui::density_volume {
                     stack.layers.size() - 1U
                 );
 
-        const bool selectionChanged =
-                !sceneSelectedLayer_.has_value() ||
-                sceneSelectedLayer_.value() != safeSelectedLayer;
-
-        const bool focusedLayerScene =
-                options.isolateSelectedLayer ||
-                options.comparisonLayer.has_value();
-
-        if (
-            mode == VisualizationMode::LayerStack &&
-            (
-                historyChanged ||
-                (
-                    focusedLayerScene &&
-                    selectionChanged
-                )
-            )
-        ) {
-            scene_ =
-                    SceneBuilder::build(
-                        stack,
-                        safeSelectedLayer,
-                        mode,
-                        options
-                    );
-
-            uploadInstances();
-        } else if (
-            mode == VisualizationMode::FloorField &&
-            (historyChanged || selectionChanged)
-        ) {
-            scene_ =
-                    SceneBuilder::build(
-                        stack,
-                        safeSelectedLayer,
-                        mode,
-                        options
-                    );
-
-            uploadInstances();
-        } else if (!historyChanged && !selectionChanged) {
+        const bool selectionChanged = sceneSelectedLayer_ != safeSelectedLayer;
+        if (!historyChanged && !selectionChanged) {
             return false;
         }
 
-        if (mode == VisualizationMode::LayerStack) {
-            const std::size_t visibleSolidCount =
-                    focusedLayerScene
-                        ? scene_.voxels.size()
-                        : scene_.layerEndInstanceCounts.at(
-                            safeSelectedLayer
-                        );
-
-            const std::size_t visibleGhostCount =
-                    focusedLayerScene
-                        ? scene_.ghostVoxels.size()
-                        : scene_.layerEndGhostCounts.at(
-                            safeSelectedLayer
-                        );
-
-            if (
-                visibleSolidCount >
-                    static_cast<std::size_t>(
-                        std::numeric_limits<int>::max()
-                    ) ||
-                visibleGhostCount >
-                static_cast<std::size_t>(
-                    std::numeric_limits<int>::max()
-                )
-            ) {
-                throw std::runtime_error{
-                    "Density Volume instance count exceeds OpenGL limits."
-                };
-            }
-
-            visibleInstanceCount_ =
-                    static_cast<int>(visibleSolidCount);
-
-            visibleGhostCount_ =
-                    static_cast<int>(visibleGhostCount);
-
-            const VisibleVoxelBounds visibleBounds =
-                    calculateVisibleVoxelBounds(
-                        scene_.voxels,
-                        visibleSolidCount
-                    );
-
-            if (visibleBounds.valid) {
-                const float firstLayerX =
-                        focusedLayerScene
-                            ? scene_.center.x
-                            : scene_.layerCenters.front().x;
-
-                const float selectedLayerX =
-                        focusedLayerScene
-                            ? scene_.center.x
-                            : scene_.layerCenters.at(
-                                safeSelectedLayer
-                            ).x;
-
-                scene_.groundCenter = Vector3{
-                    (firstLayerX + selectedLayerX) * 0.5F,
-                    scene_.framingMinimum.y -
-                        scene_.voxelSide * 0.65F,
-                    0.0F
-                };
-
-                scene_.groundHalfExtentX =
-                        std::max(
-                            std::abs(
-                                selectedLayerX -
-                                firstLayerX
-                            ) * 0.5F +
-                            scene_.matrixSpan * 0.62F,
-                            2.5F
-                        );
-
-                scene_.groundHalfExtentZ =
-                        std::max(
-                            scene_.matrixSpan * 0.78F,
-                            2.5F
-                        );
-            }
-        } else {
-            visibleInstanceCount_ =
-                    static_cast<int>(scene_.voxels.size());
-            visibleGhostCount_ =
-                    static_cast<int>(scene_.ghostVoxels.size());
+        // Only ordinary stack playback can reuse the complete history buffer.
+        const bool fullHistory = mode == VisualizationMode::LayerStack &&
+                                 !options.isolateSelectedLayer && !options.comparisonLayer;
+        if (historyChanged || !fullHistory) {
+            scene_ = SceneBuilder::build(stack, safeSelectedLayer, mode, options);
+            uploadInstances();
         }
+
+        const auto solids = fullHistory ? scene_.layerEndInstanceCounts.at(safeSelectedLayer)
+                                        : scene_.voxels.size();
+        const auto ghosts = fullHistory ? scene_.layerEndGhostCounts.at(safeSelectedLayer)
+                                        : scene_.ghostVoxels.size();
+        constexpr auto limit = static_cast<std::size_t>(std::numeric_limits<int>::max());
+        if (solids > limit || ghosts > limit) {
+            throw std::runtime_error{"Density Volume instance count exceeds OpenGL limits."};
+        }
+        visibleInstanceCount_ = static_cast<int>(solids);
+        visibleGhostCount_ = static_cast<int>(ghosts);
 
         sceneFingerprint_ = stack.fingerprint;
         sceneSelectedLayer_ = safeSelectedLayer;
@@ -505,14 +327,9 @@ namespace quantum_sim::gui::density_volume {
         glBindFramebuffer(GL_FRAMEBUFFER, framebuffer_);
         glViewport(0, 0, safeWidth, safeHeight);
 
-        constexpr std::array<float, 4U> clearScene{
-            0.0018F,
-            0.0045F,
-            0.0110F,
-            1.0F
-        };
-
-        constexpr std::array<float, 4U> clearBright{
+        const bool floorField = sceneMode_ == VisualizationMode::FloorField;
+        constexpr std::array<float, 4U> clearFloor{0.0018F, 0.0045F, 0.0110F, 1.0F};
+        constexpr std::array<float, 4U> clearBlack{
             0.0F,
             0.0F,
             0.0F,
@@ -529,7 +346,7 @@ namespace quantum_sim::gui::density_volume {
         glClearBufferfv(
             GL_COLOR,
             0,
-            clearScene.data()
+            (floorField ? clearFloor : clearBlack).data()
         );
 
         glClearBufferuiv(
@@ -541,7 +358,7 @@ namespace quantum_sim::gui::density_volume {
         glClearBufferfv(
             GL_COLOR,
             2,
-            clearBright.data()
+            clearBlack.data()
         );
 
         glClear(
@@ -563,96 +380,17 @@ namespace quantum_sim::gui::density_volume {
                     safeHeight
                 );
 
-        glDisable(GL_CULL_FACE);
-        glUseProgram(gridShaderProgram_);
-        glUniformMatrix4fv(
-            gridViewUniform_,
-            1,
-            GL_FALSE,
-            view.data()
-        );
-
-        glUniformMatrix4fv(
-            gridProjectionUniform_,
-            1,
-            GL_FALSE,
-            projection.data()
-        );
-
-        glUniform3f(
-            gridCenterUniform_,
-            scene_.groundCenter.x,
-            scene_.groundCenter.y,
-            scene_.groundCenter.z
-        );
-
-        glUniform2f(
-            gridExtentUniform_,
-            scene_.groundHalfExtentX,
-            scene_.groundHalfExtentZ
-        );
-
-        const float firstLayerPosition =
-                scene_.layerCenters.empty()
-                    ? scene_.groundCenter.x
-                    : scene_.layerCenters.front().x;
-
-        const std::size_t safeLayerCenter =
-                scene_.layerCenters.empty()
-                    ? 0U
-                    : std::min(
-                        selectedLayer,
-                        scene_.layerCenters.size() - 1U
-                    );
-
-        const float selectedLayerPosition =
-                scene_.layerCenters.empty()
-                    ? scene_.groundCenter.x
-                    : scene_.layerCenters.at(
-                        safeLayerCenter
-                    ).x;
-
-        glUniform1i(
-            gridModeUniform_,
-            sceneMode_.has_value() &&
-            sceneMode_.value() ==
-                VisualizationMode::FloorField
-                ? 1
-                : 0
-        );
-
-        glUniform1f(
-            gridMatrixSpanUniform_,
-            scene_.matrixSpan
-        );
-
-        glUniform1f(
-            gridLayerSpacingUniform_,
-            scene_.layerSpacing
-        );
-
-        glUniform1f(
-            gridFirstLayerUniform_,
-            firstLayerPosition
-        );
-
-        glUniform1f(
-            gridSelectedLayerUniform_,
-            selectedLayerPosition
-        );
-
-        glUniform1f(
-            gridAnimationTimeUniform_,
-            animationTime
-        );
-
-        glBindVertexArray(gridVertexArray_);
-        glDrawElements(
-            GL_TRIANGLES,
-            gridIndexCount_,
-            GL_UNSIGNED_INT,
-            nullptr
-        );
+        if (floorField) {
+            glDisable(GL_CULL_FACE);
+            glUseProgram(gridShaderProgram_);
+            glUniformMatrix4fv(gridViewUniform_, 1, GL_FALSE, view.data());
+            glUniformMatrix4fv(gridProjectionUniform_, 1, GL_FALSE, projection.data());
+            glUniform1f(gridExtentUniform_, scene_.floorSpan * 0.78F);
+            glUniform1f(gridMatrixSpanUniform_, scene_.floorSpan);
+            glUniform1f(gridAnimationTimeUniform_, animationTime);
+            glBindVertexArray(gridVertexArray_);
+            glDrawElements(GL_TRIANGLES, gridIndexCount_, GL_UNSIGNED_INT, nullptr);
+        }
 
         if (visibleInstanceCount_ > 0) {
             glEnable(GL_CULL_FACE);
@@ -688,27 +426,22 @@ namespace quantum_sim::gui::density_volume {
                 )
             );
 
-            const bool useTopRoundedColumns =
-                    sceneMode_.has_value() &&
-                    sceneMode_.value() ==
-                        VisualizationMode::FloorField;
-
             glUniform1f(
                 voxelTopRoundedColumnsUniform_,
-                useTopRoundedColumns
+                floorField
                     ? 1.0F
                     : 0.0F
             );
 
             glBindVertexArray(
-                useTopRoundedColumns
+                floorField
                     ? floorColumnVertexArray_
                     : voxelVertexArray_
             );
 
             glDrawElementsInstanced(
                 GL_TRIANGLES,
-                useTopRoundedColumns
+                floorField
                     ? floorColumnIndexCount_
                     : cubeIndexCount_,
                 GL_UNSIGNED_INT,
@@ -743,7 +476,23 @@ namespace quantum_sim::gui::density_volume {
                 static_cast<float>(selectedLayer)
             );
 
+            glUniform1i(ghostFloorFieldUniform_, floorField ? 1 : 0);
+
             glBindVertexArray(ghostVertexArray_);
+            if (!floorField) {
+                // Zero-density basis pairs still participate in the active gate.
+                glDepthMask(GL_TRUE);
+                glUniform1i(ghostAccentPassUniform_, 1);
+                glDrawElementsInstanced(
+                    GL_TRIANGLES,
+                    36,
+                    GL_UNSIGNED_INT,
+                    reinterpret_cast<const void *>(24U * sizeof(std::uint32_t)),
+                    visibleGhostCount_
+                );
+                glDepthMask(GL_FALSE);
+            }
+            glUniform1i(ghostAccentPassUniform_, 0);
             glDrawElementsInstanced(
                 GL_LINES,
                 24,
@@ -930,10 +679,6 @@ namespace quantum_sim::gui::density_volume {
         return scene_.framingMaximum;
     }
 
-    bool Renderer::isInitialized() const noexcept {
-        return initialized_;
-    }
-
     void Renderer::createScenePrograms() {
         constexpr const char *voxelVertexShader = R"glsl(
 #version 330 core
@@ -942,7 +687,8 @@ layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec3 aInstanceCenter;
 layout(location = 3) in vec3 aInstanceSize;
 layout(location = 4) in vec3 aInstanceColor;
-layout(location = 5) in vec4 aInstanceMaterial;
+layout(location = 5) in vec3 aInstanceMaterial;
+layout(location = 6) in float aInstanceAccent;
 
 uniform mat4 uView;
 uniform mat4 uProjection;
@@ -953,7 +699,8 @@ out vec3 vViewPosition;
 out vec3 vNormal;
 out vec3 vLocalPosition;
 out vec3 vColor;
-flat out vec4 vMaterial;
+flat out vec3 vMaterial;
+flat out float vAccent;
 
 void main() {
     vec3 safeSize = max(aInstanceSize, vec3(0.001));
@@ -1049,10 +796,11 @@ void main() {
 
     vWorldPosition = worldPosition;
     vViewPosition = viewPosition.xyz;
-    vNormal = roundedNormal;
+    vNormal = uTopRoundedColumns < 0.5 ? mat3(uView) * roundedNormal : roundedNormal;
     vLocalPosition = aPosition;
     vColor = aInstanceColor;
     vMaterial = aInstanceMaterial;
+    vAccent = aInstanceAccent;
     gl_Position = uProjection * viewPosition;
 }
 )glsl";
@@ -1064,10 +812,12 @@ in vec3 vViewPosition;
 in vec3 vNormal;
 in vec3 vLocalPosition;
 in vec3 vColor;
-flat in vec4 vMaterial;
+flat in vec3 vMaterial;
+flat in float vAccent;
 
 uniform float uSelectedLayer;
 uniform float uHeat;
+uniform float uTopRoundedColumns;
 
 layout(location = 0) out vec4 sceneColor;
 layout(location = 1) out uint pickColor;
@@ -1095,7 +845,7 @@ void main() {
         18.0
     );
 
-    float selected = abs(vMaterial.z - uSelectedLayer) < 0.45
+    float selected = abs(vMaterial.y - uSelectedLayer) < 0.45
         ? 1.04
         : 0.94;
 
@@ -1131,8 +881,17 @@ void main() {
         base * (0.025 + vMaterial.x * 0.075) +
         highlight;
 
+    if (uTopRoundedColumns < 0.5) {
+        float age = vMaterial.y == 0.0 ? 0.0 : abs(vMaterial.y - uSelectedLayer);
+        float facetLight = 0.55 + 0.45 * viewFacing;
+        float historyFade = mix(0.54, 0.84, exp(-age * 0.24));
+        vec3 accent = vAccent < 0.0 ? vec3(1.0, 0.42, 0.09) : vec3(0.055, 0.56, 1.0);
+        float strength = age < 0.45 ? abs(vAccent) : 0.0;
+        lit = base * facetLight * historyFade + accent * strength * uHeat;
+    }
+
     sceneColor = vec4(lit, 1.0);
-    pickColor = uint(vMaterial.w + 0.5);
+    pickColor = uint(vMaterial.z + 0.5);
 
     float luminance = dot(
         lit,
@@ -1148,6 +907,11 @@ void main() {
         (0.32 + vMaterial.x * 0.68) *
         mix(0.82, 1.0, densityCore);
 
+    if (uTopRoundedColumns < 0.5) {
+        bloomMask = smoothstep(0.018, 0.32, luminance);
+        bloomEnergy = 0.78 + vMaterial.x * 0.45;
+    }
+
     brightColor = vec4(
         lit * bloomMask * bloomEnergy,
         1.0
@@ -1161,55 +925,73 @@ layout(location = 0) in vec3 aPosition;
 layout(location = 2) in vec3 aInstanceCenter;
 layout(location = 3) in vec3 aInstanceSize;
 layout(location = 4) in vec3 aInstanceColor;
-layout(location = 5) in vec4 aInstanceMaterial;
+layout(location = 5) in vec3 aInstanceMaterial;
+layout(location = 6) in float aInstanceAccent;
+uniform bool uAccentPass;
+uniform float uSelectedLayer;
 
 uniform mat4 uView;
 uniform mat4 uProjection;
 
 out vec3 vColor;
-flat out vec4 vMaterial;
+flat out float vAccent;
+flat out vec3 vMaterial;
 
 void main() {
     vec3 worldPosition =
         aInstanceCenter +
         aPosition * max(aInstanceSize, vec3(0.001));
 
+    vAccent = aInstanceAccent;
     vColor = aInstanceColor;
     vMaterial = aInstanceMaterial;
     gl_Position =
         uProjection *
         uView *
         vec4(worldPosition, 1.0);
+    bool showAccent = vMaterial.y == 0.0 || abs(vMaterial.y - uSelectedLayer) < 0.45;
+    if (uAccentPass && (!showAccent || vAccent == 0.0)) {
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    }
 }
 )glsl";
 
         constexpr const char *ghostFragmentShader = R"glsl(
 #version 330 core
 in vec3 vColor;
-flat in vec4 vMaterial;
+flat in float vAccent;
+uniform bool uAccentPass;
+flat in vec3 vMaterial;
 
 uniform float uSelectedLayer;
+uniform bool uFloorField;
 
 layout(location = 0) out vec4 sceneColor;
 layout(location = 1) out uint pickColor;
 layout(location = 2) out vec4 brightColor;
 
 void main() {
-    float selected =
-        abs(vMaterial.z - uSelectedLayer) < 0.45
-            ? 1.0
-            : 0.0;
+    if (uAccentPass) {
+        vec3 accent = vAccent < 0.0 ? vec3(1.0, 0.42, 0.09) : vec3(0.055, 0.56, 1.0);
+        sceneColor = vec4(accent * abs(vAccent) * 0.52, 1.0);
+        brightColor = sceneColor;
+        pickColor = uint(vMaterial.z + 0.5);
+        return;
+    }
+
+    bool baseGrid = !uFloorField && vMaterial.y == 0.0;
+    float selected = (baseGrid || abs(vMaterial.y - uSelectedLayer) < 0.45) ? 1.0 : 0.0;
 
     float alpha =
-        mix(0.18, 0.42, selected);
+        uFloorField ? mix(0.18, 0.42, selected) : mix(0.035, 0.28, selected);
 
     vec3 color =
         vColor *
         mix(0.82, 1.45, selected);
 
     sceneColor = vec4(color, alpha);
-    pickColor = uint(vMaterial.w + 0.5);
-    brightColor = vec4(0.0, 0.0, 0.0, 1.0);
+    pickColor = uint(vMaterial.z + 0.5);
+    brightColor = vec4(0.0, 0.0, 0.0, uFloorField ? 1.0 : 0.0);
 }
 )glsl";
 
@@ -1220,26 +1002,16 @@ layout(location = 1) in vec3 aNormal;
 
 uniform mat4 uView;
 uniform mat4 uProjection;
-uniform vec3 uGridCenter;
-uniform vec2 uGridExtent;
+uniform float uGridExtent;
+out vec2 vNormalizedPosition;
 
 out vec3 vWorldPosition;
-out vec2 vNormalizedPosition;
 out vec3 vNormal;
 
 void main() {
-    vec3 worldScale = vec3(
-        max(uGridExtent.x, 0.001),
-        1.0,
-        max(uGridExtent.y, 0.001)
-    );
-
+    vec3 worldScale = vec3(max(uGridExtent, 0.001), 1.0, max(uGridExtent, 0.001));
     vNormalizedPosition = aPosition.xz;
-    vWorldPosition = uGridCenter + vec3(
-        aPosition.x * uGridExtent.x,
-        aPosition.y,
-        aPosition.z * uGridExtent.y
-    );
+    vWorldPosition = aPosition * worldScale + vec3(0.0, -0.035, 0.0);
 
     // The inverse scale is the normal matrix for this axis-aligned plinth.
     vNormal = normalize(aNormal / worldScale);
@@ -1257,12 +1029,7 @@ in vec3 vWorldPosition;
 in vec2 vNormalizedPosition;
 in vec3 vNormal;
 
-uniform vec3 uGridCenter;
-uniform int uMode;
 uniform float uMatrixSpan;
-uniform float uLayerSpacing;
-uniform float uFirstLayer;
-uniform float uSelectedLayer;
 uniform float uAnimationTime;
 
 layout(location = 0) out vec4 sceneColor;
@@ -1306,7 +1073,7 @@ float rectangleOutline(
 void main() {
     vec3 normal = normalize(vNormal);
     float topFace = smoothstep(0.45, 0.88, normal.y);
-    vec2 local = vWorldPosition.xz - uGridCenter.xz;
+    vec2 local = vWorldPosition.xz;
     float edgeDistance = max(
         abs(vNormalizedPosition.x),
         abs(vNormalizedPosition.y)
@@ -1333,180 +1100,94 @@ void main() {
     if (topFace > 0.01) {
         color = deckColor;
 
-        if (uMode == 1) {
-            // Floor Field uses a recessed matrix deck with a double frame,
-            // alternating cell bays, center axes, and a quiet scanning trace.
-            float matrixHalf =
-                max(uMatrixSpan * 0.5, 0.5);
+        // Floor Field uses a recessed matrix deck with a double frame,
+        // alternating cell bays, center axes, and a quiet scanning trace.
+        float matrixHalf =
+            max(uMatrixSpan * 0.5, 0.5);
 
-            vec2 matrixCoordinate =
-                local + vec2(matrixHalf);
+        vec2 matrixCoordinate =
+            local + vec2(matrixHalf);
 
-            float insideMatrix =
-                1.0 -
-                step(
-                    matrixHalf + 0.02,
-                    max(abs(local.x), abs(local.y))
-                );
+        float insideMatrix =
+            1.0 -
+            step(
+                matrixHalf + 0.02,
+                max(abs(local.x), abs(local.y))
+            );
 
-            vec2 cellIndex =
-                floor(matrixCoordinate);
+        vec2 cellIndex =
+            floor(matrixCoordinate);
 
-            float checker =
-                mod(cellIndex.x + cellIndex.y, 2.0);
+        float checker =
+            mod(cellIndex.x + cellIndex.y, 2.0);
 
-            color +=
-                mix(
-                    vec3(0.0015, 0.0060, 0.0120),
-                    vec3(0.0045, 0.0150, 0.0250),
-                    checker
-                ) *
-                insideMatrix;
+        color +=
+            mix(
+                vec3(0.0015, 0.0060, 0.0120),
+                vec3(0.0045, 0.0150, 0.0250),
+                checker
+            ) *
+            insideMatrix;
 
-            float cells =
-                gridLine(matrixCoordinate) *
-                insideMatrix;
+        float cells =
+            gridLine(matrixCoordinate) *
+            insideMatrix;
 
-            float innerFrame =
-                rectangleOutline(
-                    local,
-                    vec2(matrixHalf + 0.06),
-                    0.018
-                );
+        float innerFrame =
+            rectangleOutline(
+                local,
+                vec2(matrixHalf + 0.06),
+                0.018
+            );
 
-            float outerFrame =
-                rectangleOutline(
-                    local,
-                    vec2(matrixHalf + 0.32),
-                    0.026
-                );
+        float outerFrame =
+            rectangleOutline(
+                local,
+                vec2(matrixHalf + 0.32),
+                0.026
+            );
 
-            float centerAxes =
-                max(
-                    lineMask(local.x, 0.010),
-                    lineMask(local.y, 0.010)
-                ) *
-                insideMatrix;
+        float centerAxes =
+            max(
+                lineMask(local.x, 0.010),
+                lineMask(local.y, 0.010)
+            ) *
+            insideMatrix;
 
-            float cornerReach =
-                matrixHalf + 0.54;
+        float cornerReach =
+            matrixHalf + 0.54;
 
-            float cornerBrackets =
-                max(
-                    lineMask(abs(local.x) - cornerReach, 0.028) *
-                        step(matrixHalf - 0.72, abs(local.y)),
-                    lineMask(abs(local.y) - cornerReach, 0.028) *
-                        step(matrixHalf - 0.72, abs(local.x))
-                );
+        float cornerBrackets =
+            max(
+                lineMask(abs(local.x) - cornerReach, 0.028) *
+                    step(matrixHalf - 0.72, abs(local.y)),
+                lineMask(abs(local.y) - cornerReach, 0.028) *
+                    step(matrixHalf - 0.72, abs(local.x))
+            );
 
-            float scanPosition =
-                mix(
-                    -matrixHalf,
-                    matrixHalf,
-                    fract(uAnimationTime * 0.075)
-                );
+        float scanPosition =
+            mix(
+                -matrixHalf,
+                matrixHalf,
+                fract(uAnimationTime * 0.075)
+            );
 
-            float scan =
-                lineMask(local.y - scanPosition, 0.018) *
-                insideMatrix;
+        float scan =
+            lineMask(local.y - scanPosition, 0.018) *
+            insideMatrix;
 
-            color += etchedCyan * cells * 0.30;
-            color += etchedCyan * centerAxes * 0.34;
-            color += frameCyan * innerFrame * 0.92;
-            color += frameCyan * outerFrame * 0.48;
-            color += frameCyan * cornerBrackets * 0.86;
-            color += selectedGold * scan * 0.22;
-            emissiveMarking =
-                max(
-                    innerFrame * 0.10 +
-                        outerFrame * 0.04,
-                    scan * 0.13
-                );
-        } else {
-            // Layer Stack reads as a history runway. Per-layer stations,
-            // matrix-width rails, and a warm selected-layer dock expose the
-            // direction and current debugger layer without extra UI text.
-            float matrixHalf =
-                max(uMatrixSpan * 0.5, 0.5);
-
-            float insideRunway =
-                1.0 -
-                step(
-                    matrixHalf + 0.08,
-                    abs(local.y)
-                );
-
-            float layerCoordinate =
-                (vWorldPosition.x - uFirstLayer) /
-                max(uLayerSpacing, 0.001);
-
-            float stations =
-                lineMask(
-                    fract(layerCoordinate + 0.5) - 0.5,
-                    0.018
-                ) *
-                insideRunway;
-
-            float matrixGuides =
-                gridLine(
-                    vec2(
-                        local.y + matrixHalf,
-                        local.y + matrixHalf
-                    )
-                ) *
-                insideRunway;
-
-            float runwayFrame =
-                lineMask(
-                    abs(local.y) - matrixHalf - 0.12,
-                    0.026
-                );
-
-            float centerRail =
-                lineMask(local.y, 0.014) *
-                insideRunway;
-
-            float selectedDock =
-                lineMask(
-                    vWorldPosition.x - uSelectedLayer,
-                    0.055
-                ) *
-                step(
-                    abs(local.y),
-                    matrixHalf + 0.36
-                );
-
-            float historyLength =
-                max(
-                    abs(uSelectedLayer - uFirstLayer),
-                    uLayerSpacing
-                );
-
-            float scanPosition =
-                uFirstLayer +
-                historyLength *
-                fract(uAnimationTime * 0.055);
-
-            float scan =
-                lineMask(
-                    vWorldPosition.x - scanPosition,
-                    0.020
-                ) *
-                insideRunway *
-                step(vWorldPosition.x, uSelectedLayer + 0.06);
-
-            color += etchedCyan * stations * 0.36;
-            color += etchedCyan * matrixGuides * 0.20;
-            color += frameCyan * runwayFrame * 0.72;
-            color += frameCyan * centerRail * 0.34;
-            color += selectedGold * selectedDock * 0.88;
-            color += selectedGold * scan * 0.16;
-            emissiveMarking =
-                max(
-                    selectedDock * 0.18,
-                    runwayFrame * 0.05
-                );
-        }
+        color += etchedCyan * cells * 0.30;
+        color += etchedCyan * centerAxes * 0.34;
+        color += frameCyan * innerFrame * 0.92;
+        color += frameCyan * outerFrame * 0.48;
+        color += frameCyan * cornerBrackets * 0.86;
+        color += selectedGold * scan * 0.22;
+        emissiveMarking =
+            max(
+                innerFrame * 0.10 +
+                    outerFrame * 0.04,
+                scan * 0.13
+            );
 
         color *= mix(0.76, 1.0, edgeFade);
     }
@@ -1589,6 +1270,11 @@ void main() {
                     "uSelectedLayer"
                 );
 
+        ghostAccentPassUniform_ = glGetUniformLocation(ghostShaderProgram_, "uAccentPass");
+        requireUniform(ghostAccentPassUniform_, "ghost uAccentPass");
+        ghostFloorFieldUniform_ = glGetUniformLocation(ghostShaderProgram_, "uFloorField");
+        requireUniform(ghostFloorFieldUniform_, "ghost uFloorField");
+
         gridViewUniform_ =
                 glGetUniformLocation(
                     gridShaderProgram_,
@@ -1601,52 +1287,17 @@ void main() {
                     "uProjection"
                 );
 
-        gridCenterUniform_ =
-                glGetUniformLocation(
-                    gridShaderProgram_,
-                    "uGridCenter"
-                );
-
         gridExtentUniform_ =
                 glGetUniformLocation(
                     gridShaderProgram_,
                     "uGridExtent"
                 );
 
-        gridModeUniform_ =
-                glGetUniformLocation(
-                    gridShaderProgram_,
-                    "uMode"
-                );
-
+        gridAnimationTimeUniform_ = glGetUniformLocation(gridShaderProgram_, "uAnimationTime");
         gridMatrixSpanUniform_ =
                 glGetUniformLocation(
                     gridShaderProgram_,
                     "uMatrixSpan"
-                );
-
-        gridLayerSpacingUniform_ =
-                glGetUniformLocation(
-                    gridShaderProgram_,
-                    "uLayerSpacing"
-                );
-
-        gridFirstLayerUniform_ =
-                glGetUniformLocation(
-                    gridShaderProgram_,
-                    "uFirstLayer"
-                );
-
-        gridSelectedLayerUniform_ =
-                glGetUniformLocation(
-                    gridShaderProgram_,
-                    "uSelectedLayer"
-                );
-
-        gridAnimationTimeUniform_ =
-                glGetUniformLocation(
-                    gridShaderProgram_,
-                    "uAnimationTime"
                 );
 
         requireUniform(voxelViewUniform_, "uView");
@@ -1671,28 +1322,11 @@ void main() {
         );
         requireUniform(gridViewUniform_, "uView");
         requireUniform(gridProjectionUniform_, "uProjection");
-        requireUniform(gridCenterUniform_, "uGridCenter");
+        requireUniform(gridAnimationTimeUniform_, "uAnimationTime");
         requireUniform(gridExtentUniform_, "uGridExtent");
-        requireUniform(gridModeUniform_, "uMode");
         requireUniform(
             gridMatrixSpanUniform_,
             "uMatrixSpan"
-        );
-        requireUniform(
-            gridLayerSpacingUniform_,
-            "uLayerSpacing"
-        );
-        requireUniform(
-            gridFirstLayerUniform_,
-            "uFirstLayer"
-        );
-        requireUniform(
-            gridSelectedLayerUniform_,
-            "uSelectedLayer"
-        );
-        requireUniform(
-            gridAnimationTimeUniform_,
-            "uAnimationTime"
         );
     }
 
@@ -1723,6 +1357,7 @@ void main() {
 in vec2 vUv;
 uniform sampler2D uInput;
 uniform bool uHorizontal;
+uniform float uRadius;
 out vec4 fragmentColor;
 
 void main() {
@@ -1735,7 +1370,7 @@ void main() {
         0.0123
     );
 
-    vec2 texel = 1.0 / vec2(textureSize(uInput, 0));
+    vec2 texel = uRadius / vec2(textureSize(uInput, 0));
     vec3 result = texture(uInput, vUv).rgb * weights[0];
 
     for (int index = 1; index < 6; ++index) {
@@ -1834,6 +1469,8 @@ void main() {
                     "uBloom"
                 );
 
+        blurRadiusUniform_ = glGetUniformLocation(blurShaderProgram_, "uRadius");
+        requireUniform(blurRadiusUniform_, "uRadius");
         requireUniform(blurInputUniform_, "uInput");
         requireUniform(blurHorizontalUniform_, "uHorizontal");
         requireUniform(compositeSceneUniform_, "uScene");
@@ -1947,55 +1584,7 @@ void main() {
                 GL_STATIC_DRAW
             );
 
-            glBindBuffer(
-                GL_ARRAY_BUFFER,
-                instanceBuffer_
-            );
-
-            const auto defineInstanceAttribute =
-                    [](
-                        const unsigned int location,
-                        const int components,
-                        const std::size_t offset
-                    ) {
-                        glVertexAttribPointer(
-                            location,
-                            components,
-                            GL_FLOAT,
-                            GL_FALSE,
-                            static_cast<int>(
-                                sizeof(VoxelInstance)
-                            ),
-                            reinterpret_cast<const void *>(offset)
-                        );
-
-                        glEnableVertexAttribArray(location);
-                        glVertexAttribDivisor(location, 1);
-                    };
-
-            defineInstanceAttribute(
-                2,
-                3,
-                offsetof(VoxelInstance, center)
-            );
-
-            defineInstanceAttribute(
-                3,
-                3,
-                offsetof(VoxelInstance, size)
-            );
-
-            defineInstanceAttribute(
-                4,
-                3,
-                offsetof(VoxelInstance, color)
-            );
-
-            defineInstanceAttribute(
-                5,
-                4,
-                offsetof(VoxelInstance, emissive)
-            );
+            bindInstanceAttributes(instanceBuffer_);
         };
 
         createGeometryBuffers(
@@ -2027,7 +1616,7 @@ void main() {
             -0.5F,  0.5F,  0.5F
         };
 
-        constexpr std::array<std::uint32_t, 24U> indices{
+        constexpr std::array<std::uint32_t, 60U> indices{
             0U, 1U,
             1U, 2U,
             2U, 3U,
@@ -2039,7 +1628,14 @@ void main() {
             0U, 4U,
             1U, 5U,
             2U, 6U,
-            3U, 7U
+            3U, 7U,
+            // Six filled faces for the active gate overlay.
+            0, 1, 2, 0, 2, 3,
+            4, 5, 6, 4, 6, 7,
+            0, 1, 5, 0, 5, 4,
+            1, 2, 6, 1, 6, 5,
+            2, 3, 7, 2, 7, 6,
+            3, 0, 4, 3, 4, 7
         };
 
         glGenVertexArrays(1, &ghostVertexArray_);
@@ -2088,56 +1684,7 @@ void main() {
             GL_STATIC_DRAW
         );
 
-        glBindBuffer(
-            GL_ARRAY_BUFFER,
-            ghostInstanceBuffer_
-        );
-
-        const auto defineInstanceAttribute =
-                [](
-                    const unsigned int location,
-                    const int components,
-                    const std::size_t offset
-                ) {
-                    glVertexAttribPointer(
-                        location,
-                        components,
-                        GL_FLOAT,
-                        GL_FALSE,
-                        static_cast<int>(
-                            sizeof(VoxelInstance)
-                        ),
-                        reinterpret_cast<const void *>(offset)
-                    );
-
-                    glEnableVertexAttribArray(location);
-                    glVertexAttribDivisor(location, 1);
-                };
-
-        defineInstanceAttribute(
-            2,
-            3,
-            offsetof(VoxelInstance, center)
-        );
-
-        defineInstanceAttribute(
-            3,
-            3,
-            offsetof(VoxelInstance, size)
-        );
-
-        defineInstanceAttribute(
-            4,
-            3,
-            offsetof(VoxelInstance, color)
-        );
-
-        defineInstanceAttribute(
-            5,
-            4,
-            offsetof(VoxelInstance, emissive)
-        );
-
+        bindInstanceAttributes(ghostInstanceBuffer_);
         glBindVertexArray(0);
     }
 
@@ -2829,8 +2376,8 @@ void main() {
         glBindVertexArray(postProcessVertexArray_);
         glUseProgram(blurShaderProgram_);
         glUniform1i(blurInputUniform_, 0);
-
-        constexpr int blurPassCount = 4;
+        const bool stack = sceneMode_ == VisualizationMode::LayerStack;
+        const int blurPassCount = stack ? 8 : 4;
 
         const int bloomWidth =
                 std::max(width / 2, 1);
@@ -2839,6 +2386,9 @@ void main() {
                 std::max(height / 2, 1);
 
         for (int pass = 0; pass < blurPassCount; ++pass) {
+            // Blur adjacent texels before widening the kernel to avoid visible bands.
+            const float radius = stack ? static_cast<float>(1 << (pass / 2)) : 1.0F;
+            glUniform1f(blurRadiusUniform_, radius);
             const std::size_t outputIndex =
                     static_cast<std::size_t>(pass % 2);
 

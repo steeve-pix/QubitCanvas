@@ -103,6 +103,10 @@ namespace quantum_sim::debug {
          */
         [[nodiscard]] const circuit::TraceStep &stepAt(std::size_t index) const;
 
+        [[nodiscard]] const circuit::CircuitInstructionInfo &instructionAt(std::size_t index) const {
+            return instructions_.at(index);
+        }
+
         /**
          * Jumps directly to a trace step.
          *

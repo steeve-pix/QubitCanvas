@@ -609,8 +609,7 @@ namespace quantum_sim::gui {
         const density_volume::DensityStack &densityStack,
         std::size_t &selectedDensityLayer
     ) {
-        ImGui::Spacing();
-        ImGui::TextDisabled("Layer stack");
+        ImGui::SeparatorText("Density matrix");
 
         if (densityStack.layers.empty()) {
             ImGui::TextDisabled("No density history is available.");
@@ -697,21 +696,14 @@ namespace quantum_sim::gui {
                 densityLayer.dimension;
 
         const float panelWidth =
-                std::clamp(
-                    availableWidth,
-                    260.0F,
-                    560.0F
-                );
+                std::min(availableWidth, 560.0F);
 
         constexpr float padding = 10.0F;
         constexpr float headerHeight = 34.0F;
         constexpr float legendHeight = 30.0F;
 
         const float gridSide =
-                std::max(
-                    240.0F,
-                    panelWidth - padding * 2.0F
-                );
+                panelWidth - padding * 2.0F;
 
         const float cellSize =
                 gridSide / static_cast<float>(gridDimension);
@@ -759,14 +751,8 @@ namespace quantum_sim::gui {
         };
 
         const std::string header =
-                "\xCF\x81 = |\xCF\x88\xE2\x9F\xA9\xE2\x9F\xA8\xCF\x88| - LAYER " +
-                std::to_string(selectedDensityLayer) +
-                "/" +
-                std::to_string(densityStack.layers.size() - 1U) +
-                " - " +
-                std::to_string(gridDimension) +
-                "x" +
-                std::to_string(gridDimension);
+                "\xCF\x81 = |\xCF\x88\xE2\x9F\xA9\xE2\x9F\xA8\xCF\x88|    " +
+                std::to_string(gridDimension) + " x " + std::to_string(gridDimension);
 
         drawList->AddText(
             headerPosition,
@@ -785,7 +771,7 @@ namespace quantum_sim::gui {
                     headerPosition.x,
                     headerPosition.y + 17.0F
                 },
-                IM_COL32(95, 117, 151, 255),
+                IM_COL32(146, 169, 195, 255),
                 bucketLabel.c_str()
             );
         }
@@ -1021,7 +1007,7 @@ namespace quantum_sim::gui {
                     static_cast<float>(legendSteps - 1);
 
             const ImVec2 minimum{
-                legendMinimum.x + legendWidth * t,
+                legendMinimum.x + legendWidth * static_cast<float>(step) / legendSteps,
                 legendMinimum.y
             };
 
@@ -1051,7 +1037,7 @@ namespace quantum_sim::gui {
                 legendMinimum.x - legendLabelSize.x - 7.0F,
                 legendMinimum.y - 3.0F
             },
-            IM_COL32(95, 117, 151, 255),
+            IM_COL32(146, 169, 195, 255),
             legendLabel
         );
 

@@ -86,14 +86,6 @@ namespace quantum_sim::gui {
     };
 
     /**
-     * Main quantum-state background visualization mode.
-     */
-    enum class CanvasMode {
-        FloorField,
-        LayerStack
-    };
-
-    /**
      * Dear ImGui/GLFW application shell for the interactive QubitCanvas GUI.
      */
     class GuiApplication {
@@ -235,7 +227,7 @@ namespace quantum_sim::gui {
         std::vector<EditorSnapshot> undoHistory_;
         std::vector<EditorSnapshot> redoHistory_;
         std::mt19937 randomEngine_{std::random_device{}()};
-        CanvasMode canvasMode_{CanvasMode::LayerStack};
+        density_volume::VisualizationMode canvasMode_{density_volume::VisualizationMode::LayerStack};
         int presetQubitCount_{4};
         std::size_t algorithmPage_{0U};
         bool playbackPaused_{true};
@@ -256,6 +248,7 @@ namespace quantum_sim::gui {
         bool compareDensityLayers_{false};
         std::size_t comparisonDensityLayer_{};
         bool circuitFocusMode_{false};
+        bool densityFocusMode_{false};
         bool followManualEdits_{true};
         bool circuitHasUnsavedEdits_{false};
         std::optional<std::size_t> lastInspectorSelection_;
@@ -426,7 +419,7 @@ namespace quantum_sim::gui {
         /**
          * Draws OpenQASM, diagram, numerical export, and recent-file commands.
          */
-        void drawExchangeMenu(
+        void drawProjectMenu(
             const debug::DebuggerSnapshot &snapshot
         );
 

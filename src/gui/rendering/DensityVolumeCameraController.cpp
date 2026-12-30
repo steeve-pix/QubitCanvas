@@ -7,7 +7,8 @@
 
 namespace quantum_sim::gui::density_volume {
     namespace {
-        constexpr float verticalFieldOfViewDegrees = 46.0F;
+        constexpr float stackFieldOfView = 26.0F;
+        constexpr float floorFieldOfView = 46.0F;
 
         [[nodiscard]] float radians(const float degrees) noexcept {
             return degrees *
@@ -28,7 +29,8 @@ namespace quantum_sim::gui::density_volume {
             const Vector3 &center,
             const float yawDegrees,
             const float pitchDegrees,
-            const float viewportAspect
+            const float viewportAspect,
+            const float verticalFieldOfViewDegrees
         ) noexcept {
             const float yaw =
                     radians(yawDegrees);
@@ -154,178 +156,86 @@ namespace quantum_sim::gui::density_volume {
             std::max(minimum.z, maximum.z)
         };
 
-        const Vector3 halfExtent =
-                (safeMaximum - safeMinimum) * 0.5F;
+        minimum_ = safeMinimum;
+        maximum_ = safeMaximum;
+        aspect_ = std::max(viewportAspect, 0.1F);
+        fieldOfView_ = floorField ? floorFieldOfView : stackFieldOfView;
+        fitPadding_ = floorField ? 1.08F : 1.24F;
+        center_ = boundsCenter(minimum_, maximum_);
+        const Vector3 extent = maximum_ - minimum_;
+        sceneRadius_ = std::max(length(extent) * 0.5F, 1.0F);
 
-        focusRadius_ =
-                std::max(
-                    std::sqrt(
-                        halfExtent.x * halfExtent.x +
-                        halfExtent.z * halfExtent.z
-                    ),
-                    1.0F
-                );
+        // Choose the angle from the full circuit depth once per layout.
+        // Playback changes the visible prefix, never the orbit target.
+        const float depthRatio = extent.x / std::max(extent.z, 0.1F);
+        const float turn = std::clamp((depthRatio - 0.1F) / 2.8F, 0.0F, 1.0F);
+        launchYawDegrees_ = floorField ? 42.0F : 6.0F + 42.0F * turn;
+        launchPitchDegrees_ = floorField ? 46.0F : 5.0F + 10.0F * turn;
+    }
 
-        sceneRadius_ =
-                std::max(
-                    length(halfExtent),
-                    1.0F
-                );
-
-        launchYawDegrees_ =
-                floorField
-                    ? 42.0F
-                    : 120.0F;
-
-        launchPitchDegrees_ =
-                floorField
-                    ? 46.0F
-                    : 25.0F;
-
-        launchTarget_ =
-                boundsCenter(
-                    safeMinimum,
-                    safeMaximum
-                );
-
-        launchDistance_ =
-                fittedOrbitDistance(
-                    safeMinimum,
-                    safeMaximum,
-                    launchTarget_,
-                    launchYawDegrees_,
-                    launchPitchDegrees_,
-                    viewportAspect
-                );
-
-        if (framed_ && !userControlled_) {
-            targetYawDegrees_ =
-                    launchYawDegrees_;
-
-            targetPitchDegrees_ =
-                    launchPitchDegrees_;
-
-            targetDistance_ =
-                    launchDistance_;
-
-            destinationTarget_ =
-                    launchTarget_;
-        }
+    float CameraController::fitDistance() const noexcept {
+        const float fit = fittedOrbitDistance(
+            minimum_, maximum_, center_, yawDegrees_, pitchDegrees_, aspect_, fieldOfView_
+        );
+        return fit * fitPadding_;
     }
 
     void CameraController::update(const float deltaTime) noexcept {
-        const float safeDeltaTime =
-                std::clamp(deltaTime, 0.0F, 0.1F);
+        const float dt = std::clamp(deltaTime, 0.0F, 0.1F);
+        const float blend = 1.0F - std::exp(-10.0F * dt);
+        const Vector3 destination = center_ + panOffset_;
+        // Large seeks and restarts should never fly through the volume.
+        const bool seek = length(destination - target_) > sceneRadius_ * 0.35F;
+        const float follow = seek ? 1.0F : blend;
+        if (!manualAngle_) {
+            yawDegrees_ += (launchYawDegrees_ - yawDegrees_) * follow;
+            pitchDegrees_ += (launchPitchDegrees_ - pitchDegrees_) * follow;
+        }
+        target_ = target_ + (destination - target_) * follow;
 
-        const float blend =
-                1.0F -
-                std::exp(-smoothness_ * safeDeltaTime);
-
-        yawDegrees_ +=
-                (targetYawDegrees_ - yawDegrees_) * blend;
-
-        pitchDegrees_ +=
-                (targetPitchDegrees_ - pitchDegrees_) * blend;
-
-        distance_ +=
-                (targetDistance_ - distance_) * blend;
-
-        target_.x +=
-                (destinationTarget_.x - target_.x) * blend;
-
-        target_.y +=
-                (destinationTarget_.y - target_.y) * blend;
-
-        target_.z +=
-                (destinationTarget_.z - target_.z) * blend;
+        const float fit = fitDistance();
+        const float dolly = seek ? 1.0F : 1.0F - std::exp(-16.0F * dt);
+        distance_ += (fit - distance_) * dolly;
+        distance_ = std::max(distance_, fit / 1.08F);
+        zoomScale_ += (requestedZoom_ - zoomScale_) * dolly;
     }
 
-    void CameraController::orbit(
-        const float deltaX,
-        const float deltaY
-    ) noexcept {
-        userControlled_ = true;
-
-        targetYawDegrees_ +=
-                deltaX * 0.18F;
-
-        targetPitchDegrees_ =
-                std::clamp(
-                    targetPitchDegrees_ - deltaY * 0.18F,
-                    -89.0F,
-                    89.0F
-                );
+    void CameraController::orbit(const float deltaX, const float deltaY) noexcept {
+        manualAngle_ = true;
+        yawDegrees_ = std::remainder(yawDegrees_ + deltaX * 0.25F, 360.0F);
+        pitchDegrees_ = std::clamp(pitchDegrees_ + deltaY * 0.25F, -89.0F, 89.0F);
     }
 
     void CameraController::pan(
         const float deltaX,
-        const float deltaY
+        const float deltaY,
+        const float viewportHeight
     ) {
-        userControlled_ = true;
-
-        const float yaw =
-                radians(yawDegrees_);
-
-        const float pitch =
-                radians(pitchDegrees_);
-
-        Vector3 forward{
-            -std::cos(yaw) * std::cos(pitch),
-            -std::sin(pitch),
-            -std::sin(yaw) * std::cos(pitch)
-        };
-
-        forward =
-                normalize(forward);
-
-        const Vector3 right =
-                normalize(
-                    cross(
-                        forward,
-                        Vector3{0.0F, 1.0F, 0.0F}
-                    )
-                );
-
-        const Vector3 up =
-                cross(right, forward);
-
-        const float factor =
-                distance_ * 0.0012F;
-
-        destinationTarget_ =
-                destinationTarget_ +
-                right * (-deltaX * factor) +
-                up * (deltaY * factor);
+        manualAngle_ = true;
+        const Matrix4 view = viewMatrix();
+        const Vector3 right{view[0], view[4], view[8]};
+        const Vector3 up{view[1], view[5], view[9]};
+        const float unitsPerPixel = 2.0F * distance_ *
+            std::tan(radians(fieldOfView_) * 0.5F) * zoomScale_ / std::max(viewportHeight, 1.0F);
+        const Vector3 displacement = (up * deltaY - right * deltaX) * unitsPerPixel;
+        panOffset_ = panOffset_ + displacement;
+        target_ = target_ + displacement;
     }
 
     void CameraController::zoom(const float wheelDelta) noexcept {
-        userControlled_ = true;
-
-        const float zoomStep =
-                std::max(
-                    targetDistance_ * 0.12F,
-                    0.8F
-                );
-
-        targetDistance_ =
-                std::clamp(
-                    targetDistance_ - wheelDelta * zoomStep,
-                    std::max(focusRadius_ * 0.42F, 2.0F),
-                    std::max(sceneRadius_ * 8.0F, 30.0F)
-                );
+        manualAngle_ = true;
+        requestedZoom_ = std::clamp(requestedZoom_ * std::exp(-0.12F * wheelDelta), 0.12F, 4.0F);
     }
 
     void CameraController::reset() noexcept {
         yawDegrees_ = launchYawDegrees_;
         pitchDegrees_ = launchPitchDegrees_;
-        distance_ = launchDistance_;
-        target_ = launchTarget_;
-
-        targetYawDegrees_ = launchYawDegrees_;
-        targetPitchDegrees_ = launchPitchDegrees_;
-        targetDistance_ = launchDistance_;
-        destinationTarget_ = launchTarget_;
-        userControlled_ = false;
+        target_ = center_;
+        distance_ = fitDistance();
+        panOffset_ = {};
+        zoomScale_ = 1.0F;
+        requestedZoom_ = 1.0F;
+        manualAngle_ = false;
     }
 
     Matrix4 CameraController::viewMatrix() const {
@@ -364,8 +274,10 @@ namespace quantum_sim::gui::density_volume {
                     distance_ + sceneRadius_ * 8.0F
                 );
 
+        // Optical zoom keeps the eye outside the stack, even at maximum magnification.
+        const float fov = 2.0F * std::atan(std::tan(radians(fieldOfView_) * 0.5F) * zoomScale_);
         return perspectiveMatrix(
-            radians(verticalFieldOfViewDegrees),
+            fov,
             aspect,
             0.05F,
             farPlane

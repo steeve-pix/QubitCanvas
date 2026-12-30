@@ -602,7 +602,8 @@ namespace quantum_sim::gui {
 
     bool GateLibraryPanel::drawGateButton(
         const GateDescriptor &gate,
-        const bool selected
+        const bool selected,
+        const float width
     ) {
         if (selected) {
             // Push only the temporary selected colors, then pop after the button.
@@ -627,10 +628,7 @@ namespace quantum_sim::gui {
                     gate_notation::displayName(
                         gate.name
                     ).data(),
-                    ImVec2{
-                        style_.gateButtonSize,
-                        style_.gateButtonSize
-                    }
+                    ImVec2{width, std::min(style_.gateButtonSize, 36.0F)}
                 );
 
         bool dragStarted = false;
@@ -961,38 +959,38 @@ namespace quantum_sim::gui {
         return selectedGate_.has_value() && selectedGate_.value() == gateName;
     }
 
-    bool GateLibraryPanel::canPlaceNextGateButton() const {
-        // Predict the next button's right edge before calling SameLine().
-        const float nextButtonRightEdge =
-                ImGui::GetItemRectMax().x
-                + ImGui::GetStyle().ItemSpacing.x
-                + style_.gateButtonSize;
-
-        const float contentRightEdge =
-                ImGui::GetWindowPos().x
-                + ImGui::GetWindowContentRegionMax().x;
-
-        return nextButtonRightEdge <= contentRightEdge;
-    }
-
     void GateLibraryPanel::drawGateCategory(const char *title, const GateDescriptor *gates, std::size_t gateCount) {
         ImGui::TextDisabled("%s", title);
 
+        const float spacing = ImGui::GetStyle().ItemSpacing.x;
+        const float available = ImGui::GetContentRegionAvail().x;
+        float minimumWidth = 36.0F;
+        for (std::size_t index = 0; index < gateCount; ++index) {
+            const auto label = gate_notation::displayName(gates[index].name);
+            minimumWidth = std::max(minimumWidth, ImGui::CalcTextSize(label.data()).x + 8.0F);
+        }
+        const auto columns = std::clamp(
+            static_cast<int>((available + spacing) / (minimumWidth + spacing)), 1, 5
+        );
+        const float width = (available + spacing) / static_cast<float>(columns) - spacing;
+
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2{3.0F, 5.0F});
         for (std::size_t index = 0; index < gateCount; ++index) {
             const GateDescriptor &gate =
                     gates[index];
 
             // Clicking a gate arms placement; the app consumes it after draw().
-            if (drawGateButton(gate, isGateSelected(gate.name))) {
+            if (drawGateButton(gate, isGateSelected(gate.name), width)) {
                 selectedGate_ =
                         gate.name;
                 selectionChanged_ = true;
             }
 
-            if (index + 1 < gateCount && canPlaceNextGateButton()) {
+            if (index + 1 < gateCount && (index + 1) % columns != 0) {
                 ImGui::SameLine();
             }
         }
+        ImGui::PopStyleVar();
     }
 
     const std::optional<std::string> &GateLibraryPanel::selectedGate() const noexcept {

@@ -488,8 +488,7 @@ namespace quantum_sim::gui {
             "CircuitCanvas",
             ImVec2{style_.canvasWidth, style_.canvasHeight},
             false,
-            ImGuiWindowFlags_HorizontalScrollbar |
-            ImGuiWindowFlags_NoScrollbar
+            ImGuiWindowFlags_HorizontalScrollbar
         );
 
         bool gateClickedThisFrame = false;
@@ -608,7 +607,7 @@ namespace quantum_sim::gui {
                     style_.canvasPaddingY * 2.0F -
                     style_.topMargin -
                     style_.gateHalfHeight -
-                    10.0F
+                    ImGui::GetStyle().ScrollbarSize
                 );
 
         effectiveWireSpacing_ =
@@ -845,6 +844,19 @@ namespace quantum_sim::gui {
 
         const bool initialStepHighlighted =
                 snapshot.currentStepNumber == 0U;
+
+        // Keep the current step visible across every wire, including controlled gates.
+        const bool shifted = placementModeActive && pendingInsertionIndex_ &&
+                             snapshot.currentStepNumber > *pendingInsertionIndex_;
+        const float activeX = firstGateX + gateSpacing *
+            static_cast<float>(snapshot.currentStepNumber + (shifted ? 1U : 0U));
+        const float halfColumn = gateSpacing * 0.46F;
+        drawList->AddRectFilled(
+            {activeX - halfColumn, origin.y - 5.0F},
+            {activeX + halfColumn, lastWireY + style_.gateHalfHeight + 8.0F},
+            IM_COL32(255, 187, 68, 18),
+            5.0F
+        );
 
         drawList->AddLine(
             ImVec2{
@@ -3514,7 +3526,7 @@ namespace quantum_sim::gui {
             font,
             fittedFontSize,
             textPosition,
-            style_.gateTextColor,
+            highlighted ? IM_COL32(33, 24, 9, 255) : style_.gateTextColor,
             label.c_str()
         );
     }

@@ -35,7 +35,6 @@ namespace quantum_sim::gui::density_volume {
         std::size_t layer{};
         std::size_t row{};
         std::size_t column{};
-        bool magnitudeVoxel{true};
     };
 
     /**
@@ -45,10 +44,10 @@ namespace quantum_sim::gui::density_volume {
         Vector3 center;
         Vector3 size;
         Color color;
-        float emissive{};
         float magnitude{};
         float layer{};
         float pickId{};
+        float gateAccent{};
     };
 
     /**
@@ -76,17 +75,9 @@ namespace quantum_sim::gui::density_volume {
         std::vector<Selection> pickRecords;
         std::vector<std::size_t> layerEndInstanceCounts;
         std::vector<std::size_t> layerEndGhostCounts;
-        std::vector<Vector3> layerCenters;
-        Vector3 center;
-        float radius{1.0F};
         Vector3 framingMinimum{-1.0F, -1.0F, -1.0F};
         Vector3 framingMaximum{1.0F, 1.0F, 1.0F};
-        float matrixSpan{1.0F};
-        float layerSpacing{1.0F};
-        float voxelSide{1.0F};
-        Vector3 groundCenter;
-        float groundHalfExtentX{4.0F};
-        float groundHalfExtentZ{4.0F};
+        float floorSpan{};
     };
 
     /**

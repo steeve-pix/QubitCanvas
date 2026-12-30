@@ -67,7 +67,7 @@ namespace quantum_sim::gui::density_volume {
          * @param height Framebuffer height in physical pixels.
          * @param selectedLayer Layer emphasized by the synchronized views.
          * @param heatAmount User-controlled glow multiplier.
-         * @param animationTime Monotonic UI time used by subtle surface scans.
+         * @param animationTime Time in seconds for the floor scan.
          * @param camera Camera supplying view and projection matrices.
          */
         void render(
@@ -107,11 +107,6 @@ namespace quantum_sim::gui::density_volume {
          * Returns the maximum corner of the complete scene used for camera fit.
          */
         [[nodiscard]] Vector3 framingMaximum() const noexcept;
-
-        /**
-         * Reports whether OpenGL initialization completed.
-         */
-        [[nodiscard]] bool isInitialized() const noexcept;
 
     private:
         unsigned int voxelVertexArray_{};
@@ -153,18 +148,16 @@ namespace quantum_sim::gui::density_volume {
         int ghostViewUniform_{-1};
         int ghostProjectionUniform_{-1};
         int ghostSelectedLayerUniform_{-1};
+        int ghostAccentPassUniform_{-1};
+        int ghostFloorFieldUniform_{-1};
         int gridViewUniform_{-1};
         int gridProjectionUniform_{-1};
-        int gridCenterUniform_{-1};
         int gridExtentUniform_{-1};
-        int gridModeUniform_{-1};
         int gridMatrixSpanUniform_{-1};
-        int gridLayerSpacingUniform_{-1};
-        int gridFirstLayerUniform_{-1};
-        int gridSelectedLayerUniform_{-1};
         int gridAnimationTimeUniform_{-1};
         int blurInputUniform_{-1};
         int blurHorizontalUniform_{-1};
+        int blurRadiusUniform_{-1};
         int compositeSceneUniform_{-1};
         int compositeBloomUniform_{-1};
         int cubeIndexCount_{};

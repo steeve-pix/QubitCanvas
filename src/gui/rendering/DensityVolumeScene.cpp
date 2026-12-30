@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <stdexcept>
 
 namespace quantum_sim::gui::density_volume {
@@ -85,7 +86,7 @@ namespace quantum_sim::gui::density_volume {
             };
         }
 
-        [[nodiscard]] float matrixSpan(
+        [[nodiscard]] float occupiedSpan(
             const std::size_t dimension
         ) noexcept {
             if (dimension == 0U) {
@@ -98,10 +99,6 @@ namespace quantum_sim::gui::density_volume {
                     cubeSide;
         }
 
-        [[nodiscard]] constexpr float stackLayerGap() noexcept {
-            return 1.15F;
-        }
-
         void appendInstance(
             InstanceScene &scene,
             std::vector<VoxelInstance> &instances,
@@ -110,9 +107,7 @@ namespace quantum_sim::gui::density_volume {
             const Vector3 center,
             const Vector3 size,
             const Color color,
-            const float emissive,
-            const float visualMagnitude,
-            const bool magnitudeVoxel
+            const float visualMagnitude
         ) {
             if (
                 scene.pickRecords.size() >=
@@ -127,8 +122,7 @@ namespace quantum_sim::gui::density_volume {
                 Selection{
                     .layer = layer,
                     .row = cell.row,
-                    .column = cell.column,
-                    .magnitudeVoxel = magnitudeVoxel
+                    .column = cell.column
                 }
             );
 
@@ -137,11 +131,11 @@ namespace quantum_sim::gui::density_volume {
                     .center = center,
                     .size = size,
                     .color = color,
-                    .emissive = emissive,
                     .magnitude = clamp01(visualMagnitude),
                     .layer = static_cast<float>(layer),
                     .pickId =
-                        static_cast<float>(scene.pickRecords.size())
+                        static_cast<float>(scene.pickRecords.size()),
+                    .gateAccent = cell.gateAccent
                 }
             );
         }
@@ -162,9 +156,7 @@ namespace quantum_sim::gui::density_volume {
                 center,
                 size,
                 voxelColor(visualMagnitude),
-                clamp01(visualMagnitude),
-                visualMagnitude,
-                true
+                visualMagnitude
             );
         }
 
@@ -183,314 +175,56 @@ namespace quantum_sim::gui::density_volume {
                 center,
                 size,
                 ghostColor(),
-                0.0F,
-                0.0F,
-                false
+                0.0F
             );
         }
 
         [[nodiscard]] InstanceScene buildLayerStack(
-            const DensityStack &stack
+            const std::span<const DensityLayer> layers,
+            const double displayReferenceMagnitude
         ) {
             InstanceScene scene;
-
-            if (stack.layers.empty()) {
-                return scene;
-            }
-
             std::size_t voxelCount{};
-
-            for (const DensityLayer &layer : stack.layers) {
-                if (
-                    layer.cells.size() >
-                    std::numeric_limits<std::size_t>::max() - voxelCount
-                ) {
-                    throw std::runtime_error{
-                        "Density Volume instance count overflow."
-                    };
+            for (const auto &layer : layers) {
+                if (layer.cells.size() > std::numeric_limits<std::size_t>::max() - voxelCount) {
+                    throw std::runtime_error{"Density Volume instance count overflow."};
                 }
-
                 voxelCount += layer.cells.size();
             }
 
             scene.voxels.reserve(voxelCount);
             scene.ghostVoxels.reserve(voxelCount);
             scene.pickRecords.reserve(voxelCount);
-            scene.layerEndInstanceCounts.reserve(stack.layers.size());
-            scene.layerEndGhostCounts.reserve(stack.layers.size());
-            scene.layerCenters.reserve(stack.layers.size());
+            scene.layerEndInstanceCounts.reserve(layers.size());
+            scene.layerEndGhostCounts.reserve(layers.size());
 
-            const float span =
-                    matrixSpan(stack.layers.back().dimension);
-
-            const float layerGap =
-                    stackLayerGap();
-
-            const float halfMatrix =
-                    static_cast<float>(
-                        stack.layers.back().dimension - 1U
-                    ) *
-                    cellPitch *
-                    0.5F;
-
-            const double displayReferenceMagnitude =
-                    stack.maximumMagnitude;
-
-            for (const DensityLayer &layer : stack.layers) {
-                const float layerX =
-                        static_cast<float>(layer.index) *
-                        layerGap;
-
-                const Vector3 layerCenter{
-                    layerX,
-                    0.0F,
-                    0.0F
-                };
-
-                scene.layerCenters.push_back(
-                    layerCenter
-                );
-
-                const bool showGhosts =
-                        !layer.bucketed &&
-                        layer.dimension <= 16U;
-
-                for (const DensityCell &cell : layer.cells) {
-                    const float rawMagnitude =
-                            clamp01(
-                                static_cast<float>(cell.magnitude)
-                            );
-
-                    const float displayMagnitude =
-                            static_cast<float>(
-                                normalizeMagnitude(
-                                    cell.magnitude,
-                                    displayReferenceMagnitude
-                                )
-                            );
-
+            // An isolated layer sits at the origin but keeps its original picking ID.
+            constexpr Vector3 size{cubeSide, cubeSide, cubeSide};
+            const float halfSpan = occupiedSpan(layers.back().dimension) * 0.5F;
+            const float halfMatrix = (static_cast<float>(layers.back().dimension) - 1.0F) * cellPitch * 0.5F;
+            for (std::size_t i = 0; i < layers.size(); ++i) {
+                const auto &layer = layers[i];
+                const bool showGhosts = !layer.bucketed && layer.dimension <= 16U;
+                for (const auto &cell : layer.cells) {
                     const Vector3 center{
-                        layerX,
-                        halfMatrix -
-                            static_cast<float>(cell.row) *
-                            cellPitch,
-                        static_cast<float>(cell.column) *
-                            cellPitch -
-                            halfMatrix
+                        static_cast<float>(i) * cellPitch,
+                        halfMatrix - static_cast<float>(cell.row) * cellPitch,
+                        static_cast<float>(cell.column) * cellPitch - halfMatrix
                     };
-
-                    constexpr Vector3 size{
-                        cubeSide,
-                        cubeSide,
-                        cubeSide
-                    };
-
-                    if (rawMagnitude >= solidVisibilityThreshold) {
-                        appendSolidVoxel(
-                            scene,
-                            cell,
-                            layer.index,
-                            center,
-                            size,
-                            displayMagnitude
-                        );
+                    if (static_cast<float>(cell.magnitude) >= solidVisibilityThreshold) {
+                        const auto magnitude = normalizeMagnitude(cell.magnitude, displayReferenceMagnitude);
+                        appendSolidVoxel(scene, cell, layer.index, center, size, static_cast<float>(magnitude));
                     } else if (showGhosts) {
-                        appendGhostVoxel(
-                            scene,
-                            cell,
-                            layer.index,
-                            center,
-                            size
-                        );
+                        appendGhostVoxel(scene, cell, layer.index, center, size);
                     }
                 }
-
-                scene.layerEndInstanceCounts.push_back(
-                    scene.voxels.size()
-                );
-
-                scene.layerEndGhostCounts.push_back(
-                    scene.ghostVoxels.size()
-                );
+                scene.layerEndInstanceCounts.push_back(scene.voxels.size());
+                scene.layerEndGhostCounts.push_back(scene.ghostVoxels.size());
             }
 
-            const float historyWidth =
-                    static_cast<float>(stack.layers.size() - 1U) *
-                    layerGap +
-                    cubeSide;
-
-            scene.center = Vector3{
-                (historyWidth - cubeSide) * 0.5F,
-                0.0F,
-                0.0F
-            };
-
-            scene.framingMinimum = Vector3{
-                -cubeSide * 0.5F,
-                -span * 0.5F,
-                -span * 0.5F
-            };
-
-            scene.framingMaximum = Vector3{
-                historyWidth - cubeSide * 0.5F,
-                span * 0.5F,
-                span * 0.5F
-            };
-
-            scene.matrixSpan = span;
-            scene.layerSpacing = layerGap;
-            scene.voxelSide = cubeSide;
-
-            scene.radius =
-                    std::sqrt(
-                        std::pow(historyWidth * 0.5F, 2.0F) +
-                        std::pow(span * 0.5F, 2.0F) * 2.0F
-                    ) * 1.08F;
-
-            scene.groundCenter = Vector3{
-                (historyWidth - cubeSide) * 0.5F,
-                -span * 0.5F - cubeSide * 0.5F - cellPitch * 0.22F,
-                0.0F
-            };
-
-            scene.groundHalfExtentX =
-                    std::max(
-                        historyWidth * 0.58F,
-                        span * 0.78F
-                    );
-
-            scene.groundHalfExtentZ =
-                    span * 0.78F;
-
-            return scene;
-        }
-
-        [[nodiscard]] InstanceScene buildIsolatedLayer(
-            const DensityLayer &layer,
-            const double displayReferenceMagnitude
-        ) {
-            InstanceScene scene;
-            scene.voxels.reserve(layer.cells.size());
-            scene.ghostVoxels.reserve(layer.cells.size());
-            scene.pickRecords.reserve(layer.cells.size());
-            scene.layerEndInstanceCounts.assign(
-                layer.index + 1U,
-                0U
-            );
-            scene.layerEndGhostCounts.assign(
-                layer.index + 1U,
-                0U
-            );
-            scene.layerCenters.assign(
-                layer.index + 1U,
-                Vector3{}
-            );
-
-            const float span =
-                    matrixSpan(layer.dimension);
-
-            const float halfMatrix =
-                    static_cast<float>(
-                        layer.dimension - 1U
-                    ) *
-                    cellPitch *
-                    0.5F;
-
-            const bool showGhosts =
-                    !layer.bucketed &&
-                    layer.dimension <= 16U;
-
-            for (const DensityCell &cell : layer.cells) {
-                const float rawMagnitude =
-                        clamp01(
-                            static_cast<float>(
-                                cell.magnitude
-                            )
-                        );
-
-                const float displayMagnitude =
-                        static_cast<float>(
-                            normalizeMagnitude(
-                                cell.magnitude,
-                                displayReferenceMagnitude
-                            )
-                        );
-
-                const Vector3 center{
-                    0.0F,
-                    halfMatrix -
-                        static_cast<float>(cell.row) *
-                        cellPitch,
-                    static_cast<float>(cell.column) *
-                        cellPitch -
-                        halfMatrix
-                };
-
-                constexpr Vector3 size{
-                    cubeSide,
-                    cubeSide,
-                    cubeSide
-                };
-
-                if (rawMagnitude >= solidVisibilityThreshold) {
-                    appendSolidVoxel(
-                        scene,
-                        cell,
-                        layer.index,
-                        center,
-                        size,
-                        displayMagnitude
-                    );
-                } else if (showGhosts) {
-                    appendGhostVoxel(
-                        scene,
-                        cell,
-                        layer.index,
-                        center,
-                        size
-                    );
-                }
-            }
-
-            scene.layerEndInstanceCounts[layer.index] =
-                    scene.voxels.size();
-
-            scene.layerEndGhostCounts[layer.index] =
-                    scene.ghostVoxels.size();
-
-            scene.center = Vector3{};
-            scene.framingMinimum = Vector3{
-                -cubeSide * 0.5F,
-                -span * 0.5F,
-                -span * 0.5F
-            };
-            scene.framingMaximum = Vector3{
-                cubeSide * 0.5F,
-                span * 0.5F,
-                span * 0.5F
-            };
-            scene.matrixSpan = span;
-            scene.layerSpacing = stackLayerGap();
-            scene.voxelSide = cubeSide;
-            scene.radius =
-                    std::sqrt(
-                        std::pow(span * 0.5F, 2.0F) *
-                        2.0F +
-                        std::pow(cubeSide * 0.5F, 2.0F)
-                    ) *
-                    1.08F;
-            scene.groundCenter = Vector3{
-                0.0F,
-                -span * 0.5F -
-                    cubeSide * 0.5F -
-                    cellPitch * 0.22F,
-                0.0F
-            };
-            scene.groundHalfExtentX =
-                    std::max(span * 0.78F, 2.5F);
-            scene.groundHalfExtentZ =
-                    std::max(span * 0.78F, 2.5F);
-
+            const float historyWidth = occupiedSpan(layers.size());
+            scene.framingMinimum = Vector3{-cubeSide * 0.5F, -halfSpan, -halfSpan};
+            scene.framingMaximum = Vector3{historyWidth - cubeSide * 0.5F, halfSpan, halfSpan};
             return scene;
         }
 
@@ -502,25 +236,13 @@ namespace quantum_sim::gui::density_volume {
             scene.voxels.reserve(layer.cells.size());
             scene.ghostVoxels.reserve(layer.cells.size());
             scene.pickRecords.reserve(layer.cells.size());
-            scene.layerEndInstanceCounts.assign(
-                layer.index + 1U,
-                0U
-            );
-            scene.layerEndGhostCounts.assign(
-                layer.index + 1U,
-                0U
-            );
-
-            const float span =
-                    matrixSpan(layer.dimension);
 
             const float halfMatrix =
                     static_cast<float>(layer.dimension - 1U) *
                     cellPitch *
                     0.5F;
 
-            float maximumHeight =
-                    0.08F;
+            float maximumHeight = 0.08F;
 
             const bool showGhosts =
                     !layer.bucketed &&
@@ -558,8 +280,7 @@ namespace quantum_sim::gui::density_volume {
                             maximumFloorHeight
                         );
 
-                maximumHeight =
-                        std::max(maximumHeight, height);
+                maximumHeight = std::max(maximumHeight, height);
 
                 const Vector3 center{
                     static_cast<float>(cell.column) *
@@ -603,52 +324,10 @@ namespace quantum_sim::gui::density_volume {
                 }
             }
 
-            scene.layerEndInstanceCounts[layer.index] =
-                    scene.voxels.size();
-
-            scene.layerEndGhostCounts[layer.index] =
-                    scene.ghostVoxels.size();
-
-            scene.center = Vector3{
-                0.0F,
-                maximumHeight * 0.32F,
-                0.0F
-            };
-
-            scene.framingMinimum = Vector3{
-                -span * 0.5F,
-                0.0F,
-                -span * 0.5F
-            };
-
-            scene.framingMaximum = Vector3{
-                span * 0.5F,
-                maximumHeight,
-                span * 0.5F
-            };
-
-            scene.matrixSpan = span;
-            scene.layerSpacing = stackLayerGap();
-            scene.voxelSide = cubeSide;
-
-            scene.radius =
-                    std::sqrt(
-                        std::pow(span * 0.5F, 2.0F) * 2.0F +
-                        std::pow(maximumHeight * 0.5F, 2.0F)
-                    ) * 1.16F;
-
-            scene.groundCenter = Vector3{
-                0.0F,
-                -0.035F,
-                0.0F
-            };
-
-            scene.groundHalfExtentX =
-                    span * 0.78F;
-
-            scene.groundHalfExtentZ =
-                    span * 0.78F;
-
+            scene.floorSpan = occupiedSpan(layer.dimension);
+            const float halfSpan = scene.floorSpan * 0.5F;
+            scene.framingMinimum = Vector3{-halfSpan, 0.0F, -halfSpan};
+            scene.framingMaximum = Vector3{halfSpan, maximumHeight, halfSpan};
             return scene;
         }
 
@@ -882,51 +561,21 @@ namespace quantum_sim::gui::density_volume {
             return InstanceScene{};
         }
 
-        const std::size_t safeLayer =
-                std::min(
-                    selectedLayer,
-                    stack.layers.size() - 1U
-                );
-
-        if (options.comparisonLayer.has_value()) {
-            const std::size_t safeReferenceLayer =
-                    std::min(
-                        options.comparisonLayer.value(),
-                        stack.layers.size() - 1U
-                    );
-
-            const DensityLayer differenceLayer =
-                    DensityModel::difference(
-                        stack.layers[safeLayer],
-                        stack.layers[safeReferenceLayer]
-                    );
-
-            return mode == VisualizationMode::LayerStack
-                       ? buildIsolatedLayer(
-                           differenceLayer,
-                           stack.maximumMagnitude
-                       )
-                       : buildFloorField(
-                           differenceLayer,
-                           stack.maximumMagnitude
-                       );
+        if (mode == VisualizationMode::LayerStack &&
+            !options.isolateSelectedLayer && !options.comparisonLayer) {
+            return buildLayerStack(stack.layers, stack.maximumMagnitude);
         }
 
-        if (
-            mode == VisualizationMode::LayerStack &&
-            options.isolateSelectedLayer
-        ) {
-            return buildIsolatedLayer(
-                stack.layers[safeLayer],
-                stack.maximumMagnitude
-            );
+        const auto buildSingle = [&](const DensityLayer &layer) {
+            return mode == VisualizationMode::FloorField
+                ? buildFloorField(layer, stack.maximumMagnitude)
+                : buildLayerStack(std::span{&layer, 1U}, stack.maximumMagnitude);
+        };
+        const auto &selected = stack.layers[std::min(selectedLayer, stack.layers.size() - 1U)];
+        if (options.comparisonLayer) {
+            const auto reference = std::min(*options.comparisonLayer, stack.layers.size() - 1U);
+            return buildSingle(DensityModel::difference(selected, stack.layers[reference]));
         }
-
-        return mode == VisualizationMode::LayerStack
-                   ? buildLayerStack(stack)
-                   : buildFloorField(
-                       stack.layers[safeLayer],
-                       stack.maximumMagnitude
-                   );
+        return buildSingle(selected);
     }
 }

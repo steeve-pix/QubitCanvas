@@ -108,11 +108,54 @@ namespace quantum_sim::gui::density_volume {
             return bin;
         }
 
+        // Display indices use q0 as the low bit. Each stripe connects pairs
+        // of basis states related by the active gate, independent of |rho|.
+        [[nodiscard]] float gateAccent(
+            const circuit::CircuitInstructionInfo *gate,
+            const std::size_t row,
+            const std::size_t column
+        ) {
+            const bool diagonal = row == column;
+            if (!gate) {
+                return diagonal ? 0.45F : 0.0F;
+            }
+            if (gate->kind == circuit::CircuitInstructionKind::SingleQubit) {
+                const auto target = std::size_t{1} << gate->targetQubit.value();
+                if (diagonal) {
+                    return 1.0F;
+                }
+                return (row ^ column) == target ? 0.30F : 0.0F;
+            }
+            if (!gate->controlQubit || !gate->secondaryTargetQubit) {
+                return 0.0F;
+            }
+            const auto first = std::size_t{1} << *gate->controlQubit;
+            const auto second = std::size_t{1} << *gate->secondaryTargetQubit;
+            if (gate->name == "SWAP" || gate->name == "iSWAP" || gate->name == "CSWAP") {
+                const auto left = gate->tertiaryTargetQubit ? second : first;
+                const auto right = gate->tertiaryTargetQubit
+                    ? std::size_t{1} << *gate->tertiaryTargetQubit : second;
+                const bool enabled = !gate->tertiaryTargetQubit || (row & first) != 0;
+                const bool exchanged = enabled && (((row & left) != 0) != ((row & right) != 0));
+                const auto partner = exchanged ? row ^ left ^ right : row;
+                return column == partner ? -1.0F : 0.0F;
+            }
+            const auto controls = gate->tertiaryTargetQubit ? first | second : first;
+            const auto target = gate->tertiaryTargetQubit
+                ? std::size_t{1} << *gate->tertiaryTargetQubit : second;
+            const bool enabled = (row & controls) == controls;
+            if (diagonal) {
+                return enabled ? -1.0F : -0.38F;
+            }
+            return enabled && (row ^ column) == target ? -0.40F : 0.0F;
+        }
+
         [[nodiscard]] DensityLayer buildLayer(
             const quantum::QuantumRegister &state,
             const std::size_t layerIndex,
             std::string label,
-            const std::size_t maximumDimension
+            const std::size_t maximumDimension,
+            const circuit::CircuitInstructionInfo *gate = nullptr
         ) {
             const std::size_t stateCount =
                     state.stateCount();
@@ -200,7 +243,8 @@ namespace quantum_sim::gui::density_volume {
                             .intensity = magnitude * magnitude,
                             .phaseRadians = phase,
                             .real = real,
-                            .imaginary = imaginary
+                            .imaginary = imaginary,
+                            .gateAccent = layer.bucketed ? 0.0F : gateAccent(gate, row, column)
                         }
                     );
                 }
@@ -220,6 +264,7 @@ namespace quantum_sim::gui::density_volume {
                 hashValue(stack.fingerprint, layer.dimension);
 
                 for (const DensityCell &cell : layer.cells) {
+                    hashValue(stack.fingerprint, std::bit_cast<std::uint32_t>(cell.gateAccent));
                     stack.maximumMagnitude =
                             std::max(
                                 stack.maximumMagnitude,
@@ -302,7 +347,8 @@ namespace quantum_sim::gui::density_volume {
                     step.state,
                     stepIndex + 1U,
                     step.description,
-                    maximumDimension
+                    maximumDimension,
+                    &session.instructionAt(stepIndex)
                 )
             );
         }
@@ -362,7 +408,8 @@ namespace quantum_sim::gui::density_volume {
                     step.state,
                     stepIndex + 1U,
                     step.description,
-                    maximumDimension
+                    maximumDimension,
+                    &session.instructionAt(stepIndex)
                 )
             );
         }

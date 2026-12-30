@@ -361,8 +361,11 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ```
 
-CMake produces `qubit_canvas.app`. Both Apple Silicon and Intel packages are
-built by the release workflow.
+Use the [latest release](https://github.com/steeve-pix/QubitCanvas/releases/latest)
+for macOS 13 or later. Choose `macos-arm64` for Apple Silicon or `macos-x64`
+for Intel. Extract the archive and move `qubit_canvas.app` to Applications.
+The Intel archive also includes `bin/qubit_canvas` for terminal use. Keep
+`bin/assets` beside it. Mac apps are ad hoc signed and have no Apple notarization.
 
 ### Windows
 
@@ -395,8 +398,8 @@ archive rather than the executable alone.
 `.github/workflows/build.yml` builds and tests four release targets:
 Windows x64, Linux x64, macOS Apple Silicon, and macOS Intel. Every successful
 run exposes install trees and packaged archives as downloadable GitHub Actions
-artifacts. Pushing a tag such as `v0.1.0` publishes those archives on the
-matching GitHub Release.
+artifacts. Pushing a tag such as `v0.2.0` publishes those archives and
+`SHA256SUMS.txt` on the matching GitHub Release after all four builds pass.
 
 Persistent project state follows each operating system's user-data convention:
 Local AppData on Windows, `~/Library/Application Support` on macOS, and
@@ -470,6 +473,6 @@ The main targets are:
 
 Feature work is kept on focused `feature/*` branches and merged with
 `--no-ff` into `develop`. Release integration then merges `develop` into
-`release/0.1.0`.
+`release/<version>`.
 
 QubitCanvas is under active development.

@@ -10,7 +10,7 @@ namespace quantum_sim::gui {
      */
     struct CircuitStyle {
         // Overall circuit layout.
-        float topMargin{64.0F};
+        float topMargin{58.0F};
         float wireSpacing{70.0F};
         float gateSpacing{90.0F};
         float minimumGateSpacing{64.0F};
@@ -20,8 +20,8 @@ namespace quantum_sim::gui {
         float canvasWidth{0.0F};
         float canvasHeight{0.0F};
         float canvasPaddingX{16.0F};
-        float canvasPaddingY{16.0F};
-        float minimumCanvasHeight{220.0F};
+        float canvasPaddingY{12.0F};
+        float minimumCanvasHeight{120.0F};
 
         // Wire and gate symbol sizing.
         float wireThickness{1.7F};
@@ -92,16 +92,16 @@ namespace quantum_sim::gui {
         int executionStemAlpha{175};
 
         // Base circuit colors.
-        ImU32 wireColor{IM_COL32(140, 150, 165, 255)};
+        ImU32 wireColor{IM_COL32(96, 118, 146, 255)};
         ImU32 qubitLabelColor{IM_COL32(220, 220, 230, 255)};
-        ImU32 inactiveTimelineColor{IM_COL32(130, 145, 165, 255)};
+        ImU32 inactiveTimelineColor{IM_COL32(156, 178, 202, 255)};
         ImU32 inactiveGateColor{IM_COL32(45, 190, 245, 255)};
-        ImU32 canvasBackgroundColor{IM_COL32(15, 18, 24, 255)};
+        ImU32 canvasBackgroundColor{IM_COL32(10, 16, 26, 255)};
         ImU32 gateFillColor{IM_COL32(28, 48, 68, 255)};
         ImU32 gateTextColor{IM_COL32(235, 245, 255, 255)};
 
         // Guides, hover states, and active states.
-        ImU32 activeColumnGuideColor{IM_COL32(80, 115, 145, 28)};
+        ImU32 activeColumnGuideColor{IM_COL32(255, 188, 70, 85)};
         ImU32 inactiveColumnGuideColor{IM_COL32(70, 105, 135, 20)};
         ImU32 activeGateOutlineColor{IM_COL32(255, 225, 150, 255)};
         ImU32 hoveredGateOutlineColor{IM_COL32(120, 220, 255, 255)};

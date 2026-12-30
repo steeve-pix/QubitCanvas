@@ -34,6 +34,8 @@ namespace quantum_sim::gui::density_volume {
         double phaseRadians{};
         double real{};
         double imaginary{};
+        // Signed overlay strength. Cyan marks single-qubit pairs, amber marks multi-qubit pairs.
+        float gateAccent{};
     };
 
     /**

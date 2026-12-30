@@ -1467,6 +1467,21 @@ int main() {
         "Density Volume density history includes the initial state and every circuit step"
     );
 
+    QuantumCircuit accentCircuit{2};
+    accentCircuit.addSingleQubitGate("H", quantum_sim::gates::hadamardGate(), 1);
+    accentCircuit.addTwoQubitGate("CX", quantum_sim::gates::cxGate(), 0, 1);
+    const auto accentStack = quantum_sim::gui::density_volume::DensityModel::build(
+        quantum_sim::debug::DebuggerSession{accentCircuit, QuantumRegister::basisState(2, 0)}
+    );
+    check(
+        accentStack.layers[1].cellAt(0, 2).gateAccent > 0.0F &&
+        accentStack.layers[1].cellAt(0, 1).gateAccent == 0.0F &&
+        accentStack.layers[2].cellAt(1, 3).gateAccent < 0.0F &&
+        accentStack.layers[2].cellAt(0, 2).gateAccent == 0.0F &&
+        accentStack.layers[2].cellAt(1, 3).magnitude == 0.0,
+        "Gate overlays follow display bit ordering and controls independently of density"
+    );
+
     check(
         densityStack.layers.front().dimension == 2U &&
         approximatelyEqual(
@@ -1733,7 +1748,7 @@ int main() {
             findInstance(
                 historyScene,
                 historyScene.voxels,
-                1U,
+                2U,
                 0U,
                 0U
             );
@@ -1774,8 +1789,6 @@ int main() {
             densityStack.layers.size() &&
         historyScene.layerEndGhostCounts.size() ==
             densityStack.layers.size() &&
-        historyScene.layerCenters.size() ==
-            densityStack.layers.size() &&
         historyScene.layerEndInstanceCounts.at(1U) == 5U &&
         historyScene.layerEndGhostCounts.at(1U) == 3U,
         "Density Volume history separates solid values from small-matrix edge ghosts"
@@ -1795,14 +1808,13 @@ int main() {
         approximatelyEqual(nextRowPeak->center.z, hadamardPeak->center.z) &&
         nextColumnPeak->center.z > hadamardPeak->center.z &&
         approximatelyEqual(nextColumnPeak->center.y, hadamardPeak->center.y) &&
-        nextLayerPeak->center.x - initialPeak->center.x >
-            (nextLayerPeak->size.x + initialPeak->size.x) * 0.5F &&
+        hadamardPeak->center.x - initialPeak->center.x >
+            (hadamardPeak->size.x + initialPeak->size.x) * 0.5F &&
         approximatelyEqual(
-            historyScene.layerCenters.at(1U).x -
-                historyScene.layerCenters.at(0U).x,
-            historyScene.layerSpacing
+            hadamardPeak->center.x - initialPeak->center.x,
+            nextLayerPeak->center.x - hadamardPeak->center.x
         ) &&
-        initialPeak->emissive > dormantCell->emissive &&
+        initialPeak->magnitude > dormantCell->magnitude &&
         approximatelyEqual(
             initialPeak->size.x,
             initialPeak->size.y
@@ -2865,6 +2877,46 @@ int main() {
         narrowViewportCamera.orbitDistance() >
             wideViewportCamera.orbitDistance(),
         "Density camera fit accounts for narrow viewport aspect"
+    );
+
+    using quantum_sim::gui::density_volume::CameraController;
+    using quantum_sim::gui::density_volume::Vector3;
+    CameraController stackCamera;
+    const Vector3 stackMinimum{-0.44F, -8.0F, -8.0F};
+    const Vector3 stackEnd{44.44F, 8.0F, 8.0F};
+    stackCamera.frameScene(stackMinimum, {0.44F, 8.0F, 8.0F}, 2.0F);
+    stackCamera.updateSceneBounds(stackMinimum, stackEnd, 2.0F);
+    stackCamera.update(1.0F / 60.0F);
+    const auto fittedView = stackCamera.viewMatrix();
+    const auto fittedProjection = stackCamera.projectionMatrix(1200, 600);
+    check(
+        fittedView[2] * stackCamera.orbitDistance() > (stackEnd.x - stackMinimum.x) * 0.5F,
+        "Skipping to the final layer keeps the camera in front of the active face"
+    );
+
+    stackCamera.zoom(100.0F);
+    stackCamera.update(0.1F);
+    check(
+        stackCamera.projectionMatrix(1200, 600)[5] > fittedProjection[5] &&
+        stackCamera.viewMatrix() == fittedView,
+        "Zoom magnifies the scene without moving through the stack"
+    );
+    stackCamera.reset();
+    stackCamera.pan(30.0F, 0.0F, 600.0F);
+    const float horizontalShift = (stackCamera.viewMatrix()[12] - fittedView[12]) *
+        fittedProjection[0] * 600.0F / stackCamera.orbitDistance();
+    check(
+        approximatelyEqual(horizontalShift, 30.0, 0.001),
+        "Camera pan follows the pointer in logical viewport pixels"
+    );
+    stackCamera.reset();
+    stackCamera.orbit(24.0F, 12.0F);
+    const auto draggedView = stackCamera.viewMatrix();
+    stackCamera.update(0.1F);
+    check(
+        draggedView[2] != fittedView[2] && draggedView[6] > fittedView[6] &&
+        approximatelyEqual(stackCamera.viewMatrix()[2], draggedView[2], 1.0e-5),
+        "Dragging changes the orbit immediately and stops automatic rotation"
     );
 
     if (failures == 0) {
