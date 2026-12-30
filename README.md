@@ -2,13 +2,41 @@
 
 [![Cross-platform build](https://github.com/steeve-pix/QubitCanvas/actions/workflows/build.yml/badge.svg)](https://github.com/steeve-pix/QubitCanvas/actions/workflows/build.yml)
 
-QubitCanvas is an interactive quantum-circuit simulator and debugger written
-from scratch in C++20. It combines a state-vector simulation core with a
-JetBrains Mono desktop interface for building circuits, stepping through their
-execution, and inspecting how the quantum state changes after every gate.
+Build a quantum circuit, step through its gates, and see how each operation
+changes the state. QubitCanvas runs locally with a C++20 state-vector simulator,
+an editable circuit timeline, and synchronized 2D and 3D density views.
 
-The simulator does not depend on an external quantum-computing framework.
-GLFW, Dear ImGui, GLAD, and OpenGL provide the desktop and rendering layers.
+![QubitCanvas showing a four-qubit Fourier circuit, its density matrix, and the 3D layer history](screenshots/qubitcanvas-0.2.0.png)
+
+## Download and run
+
+Open [GitHub Releases](https://github.com/steeve-pix/QubitCanvas/releases) and
+choose the archive for your computer. The table describes the **v0.2.0** packages.
+Extract the entire archive before launching. All builds require OpenGL 3.3 Core.
+
+| System | Archive suffix | Launch |
+| --- | --- | --- |
+| macOS 13+ · Apple Silicon | `macos-arm64.zip` | Move `qubit_canvas.app` to Applications and open it |
+| macOS 13+ · Intel | `macos-x64.zip` | Open `qubit_canvas.app` or run `./bin/qubit_canvas` in Terminal |
+| Windows x64 | `windows-x64.zip` | Double-click `qubit_canvas.exe` |
+| Linux x64 · X11 or XWayland | `linux-x64.tar.gz` | Run `./qubit_canvas` from the extracted directory |
+
+Keep the `assets` folder beside any standalone executable. The Mac app bundles
+contain their own fonts. They are ad hoc signed and have no Apple notarization,
+so macOS may prompt you before opening a download.
+
+## Try a circuit
+
+1. Select **Bell** in the Gate Library. Step 0 shows the untouched register.
+2. Press **Step** to apply the first gate. Step again and inspect the joint state
+   in the density matrix. Hover a cell to see its complex value.
+3. Drag the step slider back and forth. **Layer Stack** keeps the starting grid
+   fixed as the circuit history grows.
+4. Click **Floor Field** to view one layer as columns. Click it again to return
+   to the stack. **Expand** gives the 3D view the full workspace. Press **Esc**
+   or click **Restore** to return.
+5. Right-click the top bar to open or save a project, browse recent files,
+   import OpenQASM, or export a diagram or numerical data.
 
 ## Highlights
 
@@ -34,47 +62,16 @@ GLFW, Dear ImGui, GLAD, and OpenGL provide the desktop and rendering layers.
 
 ## Density Volume
 
-The Density Volume panel converts each debugger state into the projector
-`ρ = |ψ⟩⟨ψ|`. Numerically visible cells become opaque instances of one indexed,
-smoothly rounded cube with a soft density-core material. The roundover keeps a
-constant world-space radius when Floor Field instances grow vertically, so
-tall values remain cuboids instead of stretching into capsules. Near-zero cells
-are omitted from the solid pass. Exact matrices up to 16x16 retain a separate
-faint edge-only ghost pass so every layer stays recognizable; bucketed
-large-register matrices skip those ghosts to preserve clarity and performance.
+At each step the simulator computes `ρ = |ψ⟩⟨ψ|`. The Inspector and both
+3D views use the same color scale across the entire circuit. Violet indicates
+small magnitudes, and the strongest values approach ivory.
 
-Magnitude follows a tone-shaped Inferno ramp. The inspector and both 3D modes
-normalize color against the same strongest density value in the complete
-history, so a cell keeps its violet, magenta, orange, gold, or ivory band when
-the view changes. Floor Field independently normalizes only column height
-against its selected layer, preserving readable geometry without falsifying
-the shared color scale. Colors are converted from sRGB to linear space before
-amplitude-dependent glow is applied, then a half-size bloom pass and
-linear-to-sRGB output preserve the full range without heavy tone-map
-compression.
-
-Restrained face lighting, perspective framing, and depth testing keep cube
-tops, sides, matrix depth, and history separation readable. Beneath the data,
-a clipped and beveled OpenGL plinth replaces the old flat grid quad. Floor
-Field receives a framed matrix deck with cell bays, center guides, corner
-brackets, and a subtle scan. Layer Stack receives a segmented history runway,
-matrix-width rails, and a warm selected-layer dock.
-Floor Field uses a dedicated higher-detail column mesh with a square base,
-straight walls, and a smooth fixed-radius rounded top.
-Layer Stack reserves a tight frame for the algorithm's complete density
-history as soon as the preset loads. Its projected bounds, camera angle,
-perspective field of view, and viewport aspect determine the orbit distance,
-so playback fills the prepared view without camera drift or incremental
-zooming. Resizing recalculates the fit, while manual orbit, pan, or zoom keeps
-ownership of the live camera until reset.
-
-Two synchronized layouts are available:
-
-- **Layer Stack** places complete vertical Y-Z density matrices along the X
-  axis, growing the history horizontally while revealing pre-uploaded solid
-  and ghost instance ranges through the selected debugger step.
-- **Floor Field** shows the selected density matrix as one square X-Z grid and
-  maps `|ρ|` linearly to voxel height.
+- **Layer Stack** places one vertical matrix at each step. The camera frames
+  the full history when the circuit loads, so playback reveals each new layer
+  without moving the starting grid. Use **Isolate layer** to inspect one step.
+- **Floor Field** places the selected matrix on a horizontal grid. Column
+  height is proportional to `|ρ|` relative to the strongest cell in that layer.
+  Compare colors across steps and heights within a single step.
 
 The inspector heatmap always follows the selected 3D layer and outlines the
 cell under the pointer. Hovering either view reports row, column, magnitude,
@@ -91,7 +88,7 @@ selected density matrix.
 | Right drag | Pan |
 | Shift + left drag | Pan |
 | Mouse wheel | Zoom |
-| `R` | Reset the camera |
+| **Reset view** or `R` over the 3D view | Reset the camera |
 | Click a voxel | Select its density layer |
 | Double-click a circuit step or gate | Jump the debugger to that step |
 
@@ -171,8 +168,8 @@ Both actions, algorithm replacement, and register-size changes store complete
 Undo snapshots. Loading a preset asks for confirmation when the current circuit
 contains custom edits.
 
-The top bar opens and saves versioned `.qcanvas` project documents through the
-native file picker. Projects retain the complete normalized initial register,
+Right-click the top bar and choose **Open project** or **Save project**
+to work with versioned `.qcanvas` files. Projects retain the complete normalized initial register,
 compact gate matrices, operands, exact stored angles, full-register operations,
 and reflection axes. The current project name carries an asterisk while edits
 have not been saved.
@@ -180,7 +177,7 @@ have not been saved.
 Unsaved edits are periodically written to a separate recovery document in the
 local QubitCanvas workspace. After an interrupted or deliberately unsaved
 session, the next launch offers to recover that document as an unnamed dirty
-project; named files are never overwritten by recovery. The compact `I/O` menu
+project; named files are never overwritten by recovery. The same right-click menu
 contains recent projects, OpenQASM 3 import/export, a standalone dark-theme SVG
 circuit export, and exact state-vector or selected-density-layer CSV exports.
 OpenQASM export fails clearly when a custom full-register operation cannot be
@@ -315,8 +312,8 @@ Run the automated tests:
 ctest --test-dir build -C Release --output-on-failure
 ```
 
-The build copies `assets/` beside the executable, including JetBrains Mono.
-Run the application from the build tree:
+The build copies JetBrains Mono into the Mac app’s resources or into `assets/`
+beside the Windows or Linux executable. To launch on Windows, run
 
 ```powershell
 .\build\qubit_canvas.exe
@@ -361,11 +358,9 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
 ```
 
-Use the [latest release](https://github.com/steeve-pix/QubitCanvas/releases/latest)
-for macOS 13 or later. Choose `macos-arm64` for Apple Silicon or `macos-x64`
-for Intel. Extract the archive and move `qubit_canvas.app` to Applications.
-The Intel archive also includes `bin/qubit_canvas` for terminal use. Keep
-`bin/assets` beside it. Mac apps are ad hoc signed and have no Apple notarization.
+CMake produces `build/qubit_canvas.app`. To package the additional Intel
+terminal executable, configure with `-DCMAKE_OSX_ARCHITECTURES=x86_64`
+and run the install step below.
 
 ### Windows
 
@@ -383,7 +378,7 @@ cmake --build build --target package --config Release
 ```
 
 CPack produces `.zip` and `.tar.gz` archives containing the application,
-JetBrains Mono asset, README, and architecture guide. Share the complete
+JetBrains Mono font, README, and license. Share the complete
 archive rather than the executable alone.
 
 | CMake option | Default | Purpose |
@@ -441,14 +436,10 @@ registers are grouped into a maximum 16x16 display using
 probability-preserving row and column buckets. This keeps the inspector and 3D
 views readable without changing the simulator's underlying quantum state.
 
-Near-zero density values remain as restrained dark cubes, preserving the
-matrix architecture without producing bright visual noise.
-
-Layer histories use `glDrawElementsInstanced()`: the rounded cube geometry is
-uploaded once, and a ten-qubit 16x16 visualization stores one compact instance
-per displayed cell. Playback changes the submitted instance count instead of
-rebuilding geometry, which keeps the camera stable and algorithm switching
-responsive.
+For exact matrices, faint wireframes mark cells below the solid rendering
+threshold. Larger, grouped matrices skip those outlines. Layer Stack uploads
+the history once and changes the number of visible instances as you step
+through the circuit.
 
 ## Project Layout
 
@@ -469,10 +460,6 @@ The main targets are:
 - `qubit_canvas`: desktop executable.
 - `qubit_canvas_tests`: regression test executable.
 
-## Development Workflow
+## License
 
-Feature work is kept on focused `feature/*` branches and merged with
-`--no-ff` into `develop`. Release integration then merges `develop` into
-`release/<version>`.
-
-QubitCanvas is under active development.
+QubitCanvas is distributed under the [MIT License](LICENSE).
